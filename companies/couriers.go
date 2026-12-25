@@ -324,11 +324,14 @@ func (m *Manager) linkCourier(ctx context.Context, shopID string, linkID int64) 
 }
 
 // LinkCourier is the courier behind a shop's link, nil when it is a company
-// with people.
+// with people. It refuses one the platform stopped offering.
 func (m *Manager) LinkCourier(ctx context.Context, shopID string, linkID int64) (courier.Courier, error) {
 	a, _, err := m.linkCourier(ctx, shopID, linkID)
 	if a == nil {
 		return nil, err
+	}
+	if err == nil && a.Status != Active {
+		return nil, delivery.Error(a.Courier.Name() + " isn't delivering for you now.")
 	}
 	return a.Courier, err
 }

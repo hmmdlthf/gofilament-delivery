@@ -254,6 +254,10 @@ func TestPlatformCourier(t *testing.T) {
 	if len(owed) != 1 || owed[0].Owed != 250000 || owed[0].Charges != 40000 {
 		t.Fatalf("balances: %+v", owed)
 	}
+	must(t, m.SetStatus(ctx, a.ID, Suspended))
+	_, err = m.LinkCourier(ctx, "s1", list[1].LinkID)
+	refuses(t, err, "isn't delivering for you now")
+	must(t, m.SetStatus(ctx, a.ID, Active))
 	// a shop that stops doesn't take the platform's keys with it
 	must(t, m.Disconnect(ctx, "s1", a.ID))
 	must(t, m.UsePlatform(ctx, Shop{ID: "s2", Name: "Two", Currency: "LKR"}, a.ID))
