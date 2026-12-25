@@ -6,7 +6,7 @@ replace github.com/golaravel/gofilament => github.com/hmmdlthf/gofilament v1.95.
 
 require (
 	github.com/golaravel/gofilament v1.95.0
-	github.com/hmmdlthf/golaravel v1.45.1-0.20261225115623-0bb1698f30d0
+	github.com/hmmdlthf/golaravel v1.45.1-0.20261225180934-931027481cb8
 	github.com/lib/pq v1.12.3
 )
 

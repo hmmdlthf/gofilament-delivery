@@ -47,6 +47,8 @@ class DeliveryJob {
         proof = _str(j['proof']),
         proofUrl = _str(j['proof_url']),
         handedIn = j['handed_in'] == true,
+        tracking = _str(j['tracking']),
+        progress = _str(j['progress']),
         pay = _int(j['pay']);
 
   final String id, number;
@@ -66,24 +68,40 @@ class DeliveryJob {
   final String proof;
   final String proofUrl;
 
+  /// An outside courier's number of the parcel, and what it last said.
+  final String tracking, progress;
+
   bool get open =>
       status == 'out' || status == 'assigned' || status == 'offered';
   String get money => formatMoney(collect / 100, currency);
 }
 
-/// Who a delivery can go out with: a driver or a delivery company.
+/// Who a delivery can go out with: a driver, a delivery company or an
+/// outside courier.
 class Carrier {
   Carrier.fromJson(Map<String, dynamic> j)
       : id = _str(j['id']),
         name = _str(j['name']),
         kind = _str(j['kind']),
         out = _int(j['out']),
-        onDuty = j['on_duty'] == true;
+        onDuty = j['on_duty'] == true,
+        vehicles = [
+          for (final v
+              in (j['vehicles'] is List ? j['vehicles'] as List : const []))
+            '$v',
+        ];
 
   final String id, name, kind;
   final int out;
   final bool onDuty;
+
+  /// What an outside courier can be asked to collect with; none when it
+  /// can't be asked.
+  final List<String> vehicles;
   bool get isCompany => kind == 'company';
+
+  /// An outside courier, such as Koombiyo: parcels are sent with a city.
+  bool get isCourier => kind == 'courier';
 }
 
 /// The signed-in driver and their deliveries.
@@ -143,6 +161,25 @@ class AssignResult {
 
   /// Job id -> why it wasn't handed out.
   final Map<String, String> refused;
+}
+
+/// Where an outside courier delivers.
+typedef CourierPlace = ({String id, String name});
+
+CourierPlace _place(Object? v) =>
+    (id: _str(_map(v)['id']), name: _str(_map(v)['name']));
+
+/// What an order would be sent with, for staff to check.
+class CourierSuggestion {
+  CourierSuggestion.fromJson(Map<String, dynamic> j)
+      : id = _str(j['id']),
+        place = j['place'] is Map ? _place(j['place']) : null,
+        contents = _str(j['contents']);
+
+  final String id, contents;
+
+  /// Null when the address doesn't say it clearly.
+  final CourierPlace? place;
 }
 
 /// The delivery API of the panel [api] is signed in to.
@@ -237,6 +274,64 @@ class DeliveryApi {
           ),
         ),
       );
+
+  Future<Map<String, dynamic>> _post(
+    String path,
+    Map<String, dynamic> body,
+  ) async =>
+      _map(await api.send('POST', '/delivery/board/$path', body));
+
+  Future<List<CourierSuggestion>> suggest(
+    String carrier,
+    List<String> jobs,
+  ) async =>
+      [
+        for (final m in _maps((await _post(
+            'suggest', {'carrier': carrier, 'jobs': jobs}))['suggestions']))
+          CourierSuggestion.fromJson(m),
+      ];
+
+  Future<List<CourierPlace>> courierPlaces(String carrier, String q) async => [
+        for (final m in _maps(_map(await api.get(
+            '/delivery/board/courier-places',
+            {'carrier': carrier, 'q': q}))['places']))
+          _place(m),
+      ];
+
+  /// Books one order with an outside courier.
+  Future<BoardData> sendWith(
+    String id,
+    String carrier,
+    String to,
+    String contents,
+    String place,
+  ) async =>
+      BoardData.fromJson(await _post('jobs/${Uri.encodeComponent(id)}/send', {
+        'carrier': carrier,
+        'to': to,
+        'contents': contents,
+        'place': place,
+      }));
+
+  /// The parcels' labels, as a PDF.
+  Future<Uint8List> labels(List<String> jobs) async =>
+      base64Decode(_str((await _post('labels', {'jobs': jobs}))['pdf']));
+
+  /// Asks a courier to collect, and returns its answer.
+  Future<String> pickup(
+    String carrier,
+    String place, {
+    required String vehicle,
+    required int parcels,
+    String note = '',
+  }) async =>
+      _str((await _post('pickup', {
+        'carrier': carrier,
+        'place': place,
+        'vehicle': vehicle,
+        'parcels': parcels,
+        'note': note,
+      }))['answer']);
 
   /// Opens a link of the server, such as a proof's photo.
   Future<bool> open(String url) =>

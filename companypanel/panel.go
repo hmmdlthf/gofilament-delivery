@@ -337,6 +337,9 @@ func linkRow(l companies.Link, name string) *LinkRow {
 	cur := l.Shop.Currency
 	r := &LinkRow{ID: strconv.FormatInt(l.ID, 10), Name: name, State: linkStates[l.Status], Prices: priceList(l.Prices, cur),
 		Owed: payment.FormatMoney(l.Owed, cur), Charges: payment.FormatMoney(l.Charges, cur), Due: payment.FormatMoney(l.Owed-l.Charges, cur), link: l}
+	if l.Courier != "" {
+		r.Prices = "As the courier charges"
+	}
 	if l.Proposed != nil {
 		r.State, r.Proposed = "New prices", priceList(l.Proposed, cur)
 	}

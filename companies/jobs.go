@@ -28,27 +28,37 @@ type Offer struct {
 	// what to collect, when, the proof to take and where to pick it up. Its
 	// id, status, carrier and pay are not used.
 	Job delivery.Job
+	// Parcel is what an outside courier also needs.
+	Parcel Parcel
 }
 
 // Record is a job with what the shop needs to know about it.
 type Record struct {
 	delivery.Job
-	Ref, ShopID         string
-	CompanyID, LinkID   int64
-	Company             string
+	Ref, ShopID       string
+	CompanyID, LinkID int64
+	Company           string
+	// Courier is the key of the outside courier that has it. Tracking and
+	// Progress of the job are the courier's.
+	Courier             string
 	Fee                 int64
 	ProofPath, Receiver string
 	// Change is passed to Seen once the shop has taken the record in.
 	Change int64
 }
 
-// Offer sends a job to a company, priced by its area.
+// Offer sends a job to a company, priced by its area. An outside courier
+// answers at once: the job is booked, or refused with the reason.
 func (m *Manager) Offer(ctx context.Context, shopID string, in Offer) (*Record, error) {
 	if in.Ref == "" || in.Job.Collect < 0 {
 		return nil, errors.New("companies: a job needs a ref and an amount")
 	}
+	account, settings, err := m.linkCourier(ctx, shopID, in.LinkID)
+	if err != nil {
+		return nil, err
+	}
 	var id int64
-	err := m.tx(ctx, func(tx *sql.Tx) error {
+	err = m.tx(ctx, func(tx *sql.Tx) error {
 		var company int64
 		var raw []byte
 		var status, cstatus, shop string
@@ -74,6 +84,7 @@ func (m *Manager) Offer(ctx context.Context, shopID string, in Offer) (*Record, 
 			b.Shop = shop
 		}
 		b.ID, b.Status, b.Carrier, b.Pay, b.ProofURL, b.Reason, b.Late, b.HandedIn = "", "", nil, 0, "", "", false, false
+		b.Tracking, b.Progress = "", ""
 		body, err := json.Marshal(b)
 		if err != nil {
 			return err
@@ -88,6 +99,9 @@ func (m *Manager) Offer(ctx context.Context, shopID string, in Offer) (*Record, 
 	})
 	if err != nil {
 		return nil, err
+	}
+	if account != nil {
+		return m.book(ctx, account, settings, id, in.Parcel)
 	}
 	return m.record(ctx, id)
 }
@@ -170,14 +184,24 @@ func (m *Manager) HandOver(ctx context.Context, shopID, ref string, collect int6
 	}
 	return m.step(ctx, step{from: []delivery.Status{delivery.Ready, delivery.Assigned, delivery.Out}, to: delivery.Out,
 		where: `j.shop_id = $1 AND j.ref = $2`, set: `collect = $3::bigint, out_at = COALESCE(j.out_at, $4::timestamptz)`,
-		args:   []any{shopID, ref, collect, m.o.Now()},
+		args: []any{shopID, ref, collect, m.o.Now()},
+		check: func(_ *sql.Tx, r *Record) error {
+			if r.Courier != "" && r.Collect != collect {
+				return delivery.Error("The amount to collect changed since " + r.Company + " was booked. Take the order back and send it again.")
+			}
+			return nil
+		},
 		refuse: "The company hasn't accepted this order yet."})
 }
 
-// Cancel takes a job back from a company that hasn't collected it.
+// Cancel takes a job back from a company that hasn't collected it. An
+// outside courier has to agree.
 func (m *Manager) Cancel(ctx context.Context, shopID, ref string) (*Record, error) {
+	if err := m.unbook(ctx, shopID, ref); err != nil {
+		return nil, err
+	}
 	return m.step(ctx, step{from: []delivery.Status{delivery.Offered, delivery.Ready, delivery.Assigned}, to: Cancelled,
-		where: `j.shop_id = $1 AND j.ref = $2`, args: []any{shopID, ref},
+		where: `j.shop_id = $1 AND j.ref = $2`, set: `number = ''`, args: []any{shopID, ref},
 		refuse: "This order isn't waiting for a company."})
 }
 
@@ -194,9 +218,13 @@ func (m *Manager) Finish(ctx context.Context, shopID, ref string, delivered bool
 	} else {
 		reason = ""
 	}
-	return m.step(ctx, step{from: []delivery.Status{delivery.Out, to}, to: to,
+	r, err := m.step(ctx, step{from: []delivery.Status{delivery.Out, to}, to: to,
 		where: `j.shop_id = $1 AND j.ref = $2`, set: `done_at = COALESCE(j.done_at, $3::timestamptz), reason = $4`,
 		args: []any{shopID, ref, m.o.Now(), clip(reason)}, refuse: "This job isn't on the road with a company any more."})
+	if err == nil && !delivered && r.Courier != "" {
+		m.returned(ctx, r)
+	}
+	return r, err
 }
 
 // OpenJobs are a shop's jobs that companies were offered or have now.
@@ -331,7 +359,8 @@ func (m *Manager) read(ctx context.Context, q querier, id int64) (*Record, error
 func (m *Manager) records(ctx context.Context, q querier, where, order string, limit, offset int, args ...any) ([]Record, error) {
 	n := len(args)
 	rows, err := q.QueryContext(ctx, `SELECT j.id, j.ref, j.shop_id, j.company_id, j.link_id, c.name, j.status, j.collect, j.fee, j.proof,
-		j.proof_path, j.receiver, j.reason, j.body, j.out_at, j.done_at, j.statement_id IS NOT NULL, j.change, m.id, COALESCE(m.name, '')
+		j.proof_path, j.receiver, j.reason, j.body, j.out_at, j.done_at, j.statement_id IS NOT NULL, j.change, m.id, COALESCE(m.name, ''),
+		c.courier, j.number, j.progress
 		FROM delivery_jobs j JOIN delivery_companies c ON c.id = j.company_id
 		LEFT JOIN delivery_company_members m ON m.id = j.driver_id
 		WHERE `+where+` ORDER BY `+order+` LIMIT $`+strconv.Itoa(n+1)+` OFFSET $`+strconv.Itoa(n+2), append(args, limit, offset)...)
@@ -351,9 +380,11 @@ func (m *Manager) records(ctx context.Context, q querier, where, order string, l
 			handed                bool
 			driver                sql.NullInt64
 			name                  string
+			number, progress      string
 		)
 		if err := rows.Scan(&id, &r.Ref, &r.ShopID, &r.CompanyID, &r.LinkID, &r.Company, &status, &collect, &r.Fee, &proof,
-			&r.ProofPath, &r.Receiver, &reason, &body, &left, &done, &handed, &r.Change, &driver, &name); err != nil {
+			&r.ProofPath, &r.Receiver, &reason, &body, &left, &done, &handed, &r.Change, &driver, &name,
+			&r.Courier, &number, &progress); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(body, &r.Job); err != nil {
@@ -361,6 +392,7 @@ func (m *Manager) records(ctx context.Context, q querier, where, order string, l
 		}
 		r.ID, r.Status, r.Collect, r.Proof = strconv.FormatInt(id, 10), delivery.Status(status), collect, delivery.ProofKind(proof)
 		r.Reason, r.HandedIn = reason, handed
+		r.Tracking, r.Progress = number, progress
 		if left.Valid {
 			r.OutAt = &left.Time
 		}
