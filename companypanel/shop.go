@@ -24,12 +24,14 @@ type ShopOptions struct {
 	Shop func(ctx *filament.Context) (companies.Shop, error)
 	// MayManage is that they may also invite, change prices and settle.
 	MayManage func(ctx *filament.Context) bool
-	// Areas are the shop's own delivery areas, to price.
-	Areas func(ctx context.Context) []string
 	// Settle takes the place of the action that records a statement as
 	// paid, for a shop that also posts the money in its books. It must call
 	// Manager.Settle.
 	Settle *tables.TableAction[*StatementRow]
+
+	// SignUpURL is where a company makes its account, told to shops that
+	// invite one.
+	SignUpURL string
 
 	NavigationGroup string
 }
@@ -99,10 +101,14 @@ func ShopScreens(m *companies.Manager, o ShopOptions) (*filament.BaseResource[*L
 				}).SuccessMessage("Ended"),
 		)
 	})
+	help := "The one they signed up with. They see your invitation when they sign in."
+	if o.SignUpURL != "" {
+		help += " A company without an account makes one at " + o.SignUpURL
+	}
 	res.Form(func(f *forms.Form) *forms.Form {
 		return f.Schema(forms.Section("Invite a delivery company").Schema(append([]forms.Component{
 			forms.TextInput("email").Label("The company's email address").Email().Required().
-				HelperText("The one they signed up with. They see your invitation when they sign in.")}, prices()...)...))
+				HelperText(help)}, prices()...)...))
 	})
 	res.OnCreate(func(ctx *filament.Context, data map[string]any) error {
 		s, err := shop(ctx)

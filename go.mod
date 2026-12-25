@@ -2,7 +2,7 @@ module github.com/hmmdlthf/gofilament-delivery
 
 go 1.26.0
 
-replace github.com/golaravel/gofilament => github.com/hmmdlthf/gofilament v1.95.1-0.20261225123809-fca5d6712be9
+replace github.com/golaravel/gofilament => github.com/hmmdlthf/gofilament v1.95.1-0.20261225135246-7166cba1550a
 
 require (
 	github.com/golaravel/gofilament v1.95.0

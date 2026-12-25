@@ -375,3 +375,56 @@ func TestCancelRacesAccept(t *testing.T) {
 		}
 	}
 }
+
+// The shop can end a job its company can't, and repeat a hand-over.
+func TestShopFinishes(t *testing.T) {
+	m, _ := setup(t, Options{})
+	ctx := context.Background()
+	c, d := company(t, m, "swift")
+	l := link(t, m, c, "a")
+	for _, ref := range []string{"1", "2"} {
+		r, err := m.Offer(ctx, "a", offer(l, ref, 1000))
+		must(t, err)
+		_, err = m.Finish(ctx, "a", ref, true, "")
+		refused(t, err, "isn't on the road")
+		_, err = m.Assign(ctx, c.ID, num(t, r), d.ID)
+		must(t, err)
+		first, err := m.HandOver(ctx, "a", ref, 1000)
+		must(t, err)
+		again, err := m.HandOver(ctx, "a", ref, 1200)
+		must(t, err)
+		if again.Status != delivery.Out || again.Collect != 1200 || !again.OutAt.Equal(*first.OutAt) {
+			t.Fatalf("handed over twice: %+v", again)
+		}
+	}
+	if open, err := m.OpenJobs(ctx, "a"); err != nil || len(open) != 2 {
+		t.Fatalf("open jobs: %v %v", open, err)
+	}
+	must(t, m.SetStatus(ctx, c.ID, Suspended))
+	_, err := m.Finish(ctx, "b", "1", true, "")
+	if !errors.Is(err, delivery.ErrNotFound) {
+		t.Fatalf("another shop finished it: %v", err)
+	}
+	r, err := m.Finish(ctx, "a", "1", true, "")
+	must(t, err)
+	if r.Status != delivery.Delivered || r.DeliveredAt == nil {
+		t.Fatalf("finished: %+v", r)
+	}
+	again, err := m.Finish(ctx, "a", "1", true, "")
+	must(t, err)
+	if !again.DeliveredAt.Equal(*r.DeliveredAt) {
+		t.Fatalf("finished twice: %+v", again)
+	}
+	_, err = m.Finish(ctx, "a", "1", false, "No answer")
+	refused(t, err, "isn't on the road")
+	_, err = m.Finish(ctx, "a", "2", false, " ")
+	refused(t, err, "Say why")
+	r, err = m.Finish(ctx, "a", "2", false, "No answer")
+	must(t, err)
+	if r.Status != delivery.Failed || r.Reason != "No answer" {
+		t.Fatalf("failed: %+v", r)
+	}
+	if open, err := m.OpenJobs(ctx, "a"); err != nil || len(open) != 0 {
+		t.Fatalf("still open: %v %v", open, err)
+	}
+}

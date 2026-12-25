@@ -161,13 +161,15 @@ func (m *Manager) step(ctx context.Context, s step) (*Record, error) {
 }
 
 // HandOver says an order left the shop with the company's driver. collect
-// is what the customer still owes now that it is billed.
+// is what the customer still owes now that it is billed. Saying it again
+// changes nothing but that amount, so a shop whose own change was lost can
+// repeat it.
 func (m *Manager) HandOver(ctx context.Context, shopID, ref string, collect int64) (*Record, error) {
 	if collect < 0 {
 		return nil, errors.New("companies: negative amount")
 	}
-	return m.step(ctx, step{from: []delivery.Status{delivery.Ready, delivery.Assigned}, to: delivery.Out,
-		where: `j.shop_id = $1 AND j.ref = $2`, set: `collect = $3::bigint, out_at = $4::timestamptz`,
+	return m.step(ctx, step{from: []delivery.Status{delivery.Ready, delivery.Assigned, delivery.Out}, to: delivery.Out,
+		where: `j.shop_id = $1 AND j.ref = $2`, set: `collect = $3::bigint, out_at = COALESCE(j.out_at, $4::timestamptz)`,
 		args:   []any{shopID, ref, collect, m.o.Now()},
 		refuse: "The company hasn't accepted this order yet."})
 }
@@ -177,6 +179,29 @@ func (m *Manager) Cancel(ctx context.Context, shopID, ref string) (*Record, erro
 	return m.step(ctx, step{from: []delivery.Status{delivery.Offered, delivery.Ready, delivery.Assigned}, to: Cancelled,
 		where: `j.shop_id = $1 AND j.ref = $2`, args: []any{shopID, ref},
 		refuse: "This order isn't waiting for a company."})
+}
+
+// Finish is the shop saying how a job on the road ended, for a company that
+// can't (it was suspended, or its driver's phone died): delivered, or not
+// and why. It has no proof. Saying again what is already so is fine, for a
+// shop whose own change was lost.
+func (m *Manager) Finish(ctx context.Context, shopID, ref string, delivered bool, reason string) (*Record, error) {
+	to := delivery.Delivered
+	if !delivered {
+		if to = delivery.Failed; strings.TrimSpace(reason) == "" {
+			return nil, delivery.Error("Say why it couldn't be delivered.")
+		}
+	} else {
+		reason = ""
+	}
+	return m.step(ctx, step{from: []delivery.Status{delivery.Out, to}, to: to,
+		where: `j.shop_id = $1 AND j.ref = $2`, set: `done_at = COALESCE(j.done_at, $3::timestamptz), reason = $4`,
+		args: []any{shopID, ref, m.o.Now(), clip(reason)}, refuse: "This job isn't on the road with a company any more."})
+}
+
+// OpenJobs are a shop's jobs that companies were offered or have now.
+func (m *Manager) OpenJobs(ctx context.Context, shopID string) ([]Record, error) {
+	return m.records(ctx, m.db, `j.shop_id = $1 AND j.status IN ('offered', 'ready', 'assigned', 'out')`, `j.id`, boardLimit*4, 0, shopID)
 }
 
 // AcceptJob and DeclineJob answer a shop's offer. A company may still
