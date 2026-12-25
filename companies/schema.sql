@@ -89,3 +89,20 @@ CREATE INDEX IF NOT EXISTS delivery_jobs_company_idx ON delivery_jobs (company_i
 CREATE INDEX IF NOT EXISTS delivery_jobs_driver_idx ON delivery_jobs (driver_id, status);
 CREATE INDEX IF NOT EXISTS delivery_jobs_owed_idx ON delivery_jobs (link_id) WHERE status = 'delivered' AND statement_id IS NULL;
 CREATE INDEX IF NOT EXISTS delivery_jobs_unseen_idx ON delivery_jobs (change) WHERE seen < change;
+
+-- outside couriers: a company with a courier has no people, it is an account
+-- with a courier service. owner_shop is whose account it is ('': the
+-- platform's, for every shop); settings are encrypted; hook is the secret
+-- part of the address the courier reports to
+ALTER TABLE delivery_companies ADD COLUMN IF NOT EXISTS courier TEXT NOT NULL DEFAULT '';
+ALTER TABLE delivery_companies ADD COLUMN IF NOT EXISTS owner_shop TEXT NOT NULL DEFAULT '';
+ALTER TABLE delivery_companies ADD COLUMN IF NOT EXISTS settings TEXT NOT NULL DEFAULT '';
+ALTER TABLE delivery_companies ADD COLUMN IF NOT EXISTS hook TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS delivery_companies_courier_idx ON delivery_companies (courier, owner_shop) WHERE courier <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS delivery_companies_hook_idx ON delivery_companies (hook) WHERE hook <> '';
+-- the courier's number of the parcel, its own name of where the parcel is,
+-- and when it was last asked
+ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS number TEXT NOT NULL DEFAULT '';
+ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS progress TEXT NOT NULL DEFAULT '';
+ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS checked_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS delivery_jobs_number_idx ON delivery_jobs (company_id, number) WHERE number <> '';

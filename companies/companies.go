@@ -16,8 +16,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/hmmdlthf/golaravel/pkg/courier"
 	"github.com/hmmdlthf/golaravel/pkg/hash"
 
 	"github.com/hmmdlthf/gofilament-delivery/delivery"
@@ -105,8 +107,12 @@ type Shop struct{ ID, Name, Currency string }
 type Link struct {
 	ID, CompanyID       int64
 	CompanyName, Status string
-	Shop                Shop
-	Prices              Prices
+	// Courier is the key of the outside courier it is ("": a company with
+	// people), and Platform that the account is the platform's.
+	Courier  string
+	Platform bool
+	Shop     Shop
+	Prices   Prices
 	// Proposed are new prices the company hasn't agreed to yet (nil: none).
 	Proposed Prices
 	// Owed is the cash collected and not on a statement yet; Charges, the
@@ -125,6 +131,10 @@ type Options struct {
 	CheckCode func(ctx context.Context, shopID, ref, code string) error
 	// OnChange is called after a job changed on the company's side.
 	OnChange func(shopID string)
+	// Couriers are the outside couriers shops can use (couriers.go), and
+	// Encrypter keeps their settings.
+	Couriers  []courier.Courier
+	Encrypter Encrypter
 }
 
 // Manager keeps the companies. db must be able to use the tables of Schema,
@@ -132,6 +142,9 @@ type Options struct {
 type Manager struct {
 	db *sql.DB
 	o  Options
+
+	mu      sync.Mutex
+	numbers map[int64]numberList // free parcel numbers, by courier account
 }
 
 // New returns a Manager.
@@ -139,7 +152,7 @@ func New(db *sql.DB, o Options) *Manager {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Manager{db: db, o: o}
+	return &Manager{db: db, o: o, numbers: map[int64]numberList{}}
 }
 
 func (m *Manager) tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
@@ -222,9 +235,9 @@ func (m *Manager) one(ctx context.Context, q string, args ...any) error {
 	return nil
 }
 
-// Companies lists companies, by name.
+// Companies lists companies, by name, without the couriers.
 func (m *Manager) Companies(ctx context.Context) ([]Company, error) {
-	rows, err := m.db.QueryContext(ctx, `SELECT id, name, email, phone, status, created_at FROM delivery_companies ORDER BY lower(name), id`)
+	rows, err := m.db.QueryContext(ctx, `SELECT id, name, email, phone, status, created_at FROM delivery_companies WHERE courier = '' ORDER BY lower(name), id`)
 	if err != nil {
 		return nil, err
 	}
@@ -435,7 +448,7 @@ func (m *Manager) Invite(ctx context.Context, shop Shop, email string, p Prices)
 	}
 	l := &Link{Shop: shop, Prices: p, Status: Invited}
 	var status string
-	err := m.db.QueryRowContext(ctx, `SELECT id, name, status FROM delivery_companies WHERE lower(email) = lower($1)`,
+	err := m.db.QueryRowContext(ctx, `SELECT id, name, status FROM delivery_companies WHERE lower(email) = lower($1) AND courier = ''`,
 		strings.TrimSpace(email)).Scan(&l.CompanyID, &l.CompanyName, &status)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && status != Active {
 		return nil, delivery.Error("No delivery company uses that email address yet. Ask them to sign up first.")
@@ -507,7 +520,7 @@ func (m *Manager) CompanyLinks(ctx context.Context, companyID int64) ([]Link, er
 
 func (m *Manager) links(ctx context.Context, where string, arg any) ([]Link, error) {
 	rows, err := m.db.QueryContext(ctx, `SELECT * FROM (
-		SELECT l.id, l.company_id, c.name, l.status, l.shop_id, l.shop_name, l.currency, l.prices, l.proposed,
+		SELECT l.id, l.company_id, c.name, c.courier, c.courier <> '' AND c.owner_shop = '' AS platform, l.status, l.shop_id, l.shop_name, l.currency, l.prices, l.proposed,
 		       COALESCE(SUM(j.collect), 0) AS owed, COALESCE(SUM(j.fee), 0) AS charges
 		FROM delivery_links l JOIN delivery_companies c ON c.id = l.company_id
 		LEFT JOIN delivery_jobs j ON j.link_id = l.id AND j.status = 'delivered' AND j.statement_id IS NULL
@@ -521,7 +534,7 @@ func (m *Manager) links(ctx context.Context, where string, arg any) ([]Link, err
 	for rows.Next() {
 		var l Link
 		var p, prop []byte
-		if err := rows.Scan(&l.ID, &l.CompanyID, &l.CompanyName, &l.Status, &l.Shop.ID, &l.Shop.Name, &l.Shop.Currency, &p, &prop, &l.Owed, &l.Charges); err != nil {
+		if err := rows.Scan(&l.ID, &l.CompanyID, &l.CompanyName, &l.Courier, &l.Platform, &l.Status, &l.Shop.ID, &l.Shop.Name, &l.Shop.Currency, &p, &prop, &l.Owed, &l.Charges); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(p, &l.Prices); err != nil {

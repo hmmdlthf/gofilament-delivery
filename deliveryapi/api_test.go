@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -74,6 +75,11 @@ func (b board) Fail(_ context.Context, id, _ string) error   { return b.set(id, 
 
 func serve(t *testing.T, s *shop, isolated func(context.Context, func(context.Context) error) error) func(method, path, body string) (int, map[string]any) {
 	t.Helper()
+	return serveBoard(t, s, isolated, board{s})
+}
+
+func serveBoard(t *testing.T, s *shop, isolated func(context.Context, func(context.Context) error) error, b delivery.Dispatcher) func(method, path, body string) (int, map[string]any) {
+	t.Helper()
 	app := golaravel.New()
 	p := filament.NewPanel("shop").Path("/shop").
 		TokenValidator(func(_ *filament.Context, token string) (auth.Authenticatable, error) {
@@ -87,7 +93,7 @@ func serve(t *testing.T, s *shop, isolated func(context.Context, func(context.Co
 	}
 	Register(app.Router, p, Options{
 		Driver:     func(*filament.Context) (delivery.Driver, error) { return driver{s}, nil },
-		Dispatcher: func(*filament.Context) (delivery.Dispatcher, error) { return board{s}, nil },
+		Dispatcher: func(*filament.Context) (delivery.Dispatcher, error) { return b, nil },
 		Isolated:   isolated,
 	})
 	return func(method, path, body string) (int, map[string]any) {
@@ -156,5 +162,57 @@ func TestAssignSeveral(t *testing.T) {
 	}
 	if code, _ := do("POST", "/board/assign", `{"jobs":[],"carrier":"5"}`); code != 422 {
 		t.Fatalf("nothing chosen: %d", code)
+	}
+}
+
+// sender is a board that sends with outside couriers.
+type sender struct {
+	board
+	sent []string
+}
+
+func (s *sender) Suggest(_ context.Context, _ string, ids []string) ([]delivery.Suggestion, error) {
+	return []delivery.Suggestion{{ID: ids[0], Contents: "Shirt"}}, nil
+}
+func (s *sender) CourierPlaces(_ context.Context, carrier, q string) ([]delivery.Place, error) {
+	return []delivery.Place{{ID: "9", Name: carrier + q}}, nil
+}
+func (s *sender) Send(_ context.Context, id, carrier, place, contents string) error {
+	if place == "" {
+		return delivery.Error("Choose the city.")
+	}
+	s.sent = append(s.sent, id, carrier, place, contents)
+	return nil
+}
+func (s *sender) Labels(context.Context, []string) ([]byte, error) { return []byte("%PDF"), nil }
+func (s *sender) RequestPickup(_ context.Context, carrier, branch string, p delivery.Pickup) (string, error) {
+	return carrier + " " + branch + " " + p.Vehicle + " " + strconv.Itoa(p.Parcels) + " " + p.Note, nil
+}
+
+func TestSend(t *testing.T) {
+	s := &shop{jobs: map[string]delivery.Status{}}
+	if code, _ := serve(t, s, nil)("POST", "/board/suggest", `{"jobs":["1"],"carrier":"5"}`); code != 404 {
+		t.Fatalf("a board without couriers: %d", code)
+	}
+	snd := &sender{board: board{s}}
+	do := serveBoard(t, s, nil, snd)
+	if _, out := do("POST", "/board/suggest", `{"jobs":["1"],"carrier":"5"}`); len(out["suggestions"].([]any)) != 1 {
+		t.Fatalf("suggest: %v", out)
+	}
+	if _, out := do("GET", "/board/courier-places?carrier=5&q=gal", ""); out["places"].([]any)[0].(map[string]any)["name"] != "5gal" {
+		t.Fatalf("places: %v", out)
+	}
+	if code, out := do("POST", "/board/jobs/1/send", `{"carrier":"5"}`); code != 422 || out["error"] != "Choose the city." {
+		t.Fatalf("no city: %d %v", code, out)
+	}
+	if code, out := do("POST", "/board/jobs/1/send", `{"carrier":"5","to":"9","contents":"Shirt"}`); code != 200 || out["jobs"] == nil ||
+		strings.Join(snd.sent, ",") != "1,5,9,Shirt" {
+		t.Fatalf("send: %d %v %v", code, out, snd.sent)
+	}
+	if _, out := do("POST", "/board/labels", `{"jobs":["1"]}`); out["pdf"] != "JVBERg==" {
+		t.Fatalf("labels: %v", out)
+	}
+	if _, out := do("POST", "/board/pickup", `{"carrier":"5","place":"b1","vehicle":"Bike","parcels":3,"note":"back door"}`); out["answer"] != "5 b1 Bike 3 back door" {
+		t.Fatalf("pickup: %v", out)
 	}
 }

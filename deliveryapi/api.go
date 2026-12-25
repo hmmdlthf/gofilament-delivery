@@ -189,7 +189,64 @@ func Register(r *router.Router, p *filament.Panel, o Options) {
 				return boardOf(ctx, d, in.Place)
 			}))
 		}
+		o.courierRoutes(r, base+"/board", board)
 	}
+}
+
+// courierRoutes are the board's requests about outside couriers, for a
+// Dispatcher that is a delivery.Sender.
+func (o Options) courierRoutes(r *router.Router, base string, board func(func(*gcontext.Context, context.Context, delivery.Dispatcher) (any, error)) gcontext.HandlerFunc) {
+	type input struct {
+		Jobs     []string `json:"jobs"`
+		Carrier  string   `json:"carrier"`
+		Place    string   `json:"place"` // the branch
+		To       string   `json:"to"`    // the courier's place
+		Contents string   `json:"contents"`
+		delivery.Pickup
+	}
+	post := func(path string, fn func(ctx context.Context, d delivery.Dispatcher, s delivery.Sender, id string, in input) (any, error)) {
+		r.POST(base+path, board(func(c *gcontext.Context, ctx context.Context, d delivery.Dispatcher) (any, error) {
+			s, ok := d.(delivery.Sender)
+			if !ok {
+				return nil, delivery.ErrNotFound
+			}
+			var in input
+			if err := read(c, &in); err != nil {
+				return nil, err
+			}
+			if len(in.Jobs) > MaxAssign {
+				return nil, delivery.Error("Choose at most " + strconv.Itoa(MaxAssign) + " orders at a time.")
+			}
+			return fn(ctx, d, s, c.Param("id"), in)
+		}))
+	}
+	r.GET(base+"/courier-places", board(func(c *gcontext.Context, ctx context.Context, d delivery.Dispatcher) (any, error) {
+		s, ok := d.(delivery.Sender)
+		if !ok {
+			return nil, delivery.ErrNotFound
+		}
+		list, err := s.CourierPlaces(ctx, c.Query("carrier"), c.Query("q"))
+		return map[string]any{"places": list}, err
+	}))
+	post("/suggest", func(ctx context.Context, _ delivery.Dispatcher, s delivery.Sender, _ string, in input) (any, error) {
+		list, err := s.Suggest(ctx, in.Carrier, in.Jobs)
+		return map[string]any{"suggestions": list}, err
+	})
+	// one job a request: each waits for the courier
+	post("/jobs/:id/send", func(ctx context.Context, d delivery.Dispatcher, s delivery.Sender, id string, in input) (any, error) {
+		if err := s.Send(ctx, id, in.Carrier, in.To, in.Contents); err != nil {
+			return nil, err
+		}
+		return boardOf(ctx, d, in.Place)
+	})
+	post("/labels", func(ctx context.Context, _ delivery.Dispatcher, s delivery.Sender, _ string, in input) (any, error) {
+		pdf, err := s.Labels(ctx, in.Jobs)
+		return map[string]any{"pdf": pdf}, err
+	})
+	post("/pickup", func(ctx context.Context, _ delivery.Dispatcher, s delivery.Sender, _ string, in input) (any, error) {
+		msg, err := s.RequestPickup(ctx, in.Carrier, in.Place, in.Pickup)
+		return map[string]any{"answer": msg}, err
+	})
 }
 
 type jobInput struct {

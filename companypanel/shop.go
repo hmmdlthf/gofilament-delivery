@@ -75,7 +75,7 @@ func ShopScreens(m *companies.Manager, o ShopOptions) (*filament.BaseResource[*L
 					return err
 				}).SuccessMessage("Statement made"),
 			tables.Action[*LinkRow]("prices").Label("Change prices").Icon("heroicon-currency-dollar").
-				Visible(func(r *LinkRow) bool { return r.link.Status != companies.Ended }).VisibleUsing(allowed).Authorize(allowed).
+				Visible(func(r *LinkRow) bool { return r.link.Status != companies.Ended && r.link.Courier == "" }).VisibleUsing(allowed).Authorize(allowed).
 				ModalDescription("The company has to accept the new prices. Until then the old ones apply.").
 				Form(func(f *forms.Form) *forms.Form { return f.Schema(prices()...) }).
 				Handle(func(ctx context.Context, r *LinkRow, data map[string]any) error {
@@ -89,8 +89,8 @@ func ShopScreens(m *companies.Manager, o ShopOptions) (*filament.BaseResource[*L
 					}
 					return field("default_price", m.Propose(ctx, s.ID, r.link.ID, p))
 				}).SuccessMessage("Sent to the company"),
-			tables.Action[*LinkRow]("end").Label("Stop working together").Icon("heroicon-no-symbol").Color("danger").
-				Visible(func(r *LinkRow) bool { return r.link.Status != companies.Ended }).VisibleUsing(allowed).Authorize(allowed).
+			tables.Action[*LinkRow]("end").Label("Stop working together").Icon("heroicon-x-circle").Color("danger").
+				Visible(func(r *LinkRow) bool { return r.link.Status != companies.Ended && r.link.Courier == "" }).VisibleUsing(allowed).Authorize(allowed).
 				RequiresConfirmation().
 				Handle(func(ctx context.Context, r *LinkRow, _ map[string]any) error {
 					s, err := shop(filament.FromContext(ctx))
@@ -326,7 +326,7 @@ func PlatformScreen(m *companies.Manager, group string, may func(ctx *filament.C
 		).Actions(
 			tables.Action[*CompanyRow]("approve").Label("Approve").Icon("heroicon-check").Color("success").
 				Visible(func(r *CompanyRow) bool { return r.c.Status != companies.Active }).Handle(set(companies.Active)).SuccessMessage("Approved"),
-			tables.Action[*CompanyRow]("suspend").Label("Suspend").Icon("heroicon-no-symbol").Color("danger").
+			tables.Action[*CompanyRow]("suspend").Label("Suspend").Icon("heroicon-x-circle").Color("danger").
 				Visible(func(r *CompanyRow) bool { return r.c.Status == companies.Active }).RequiresConfirmation().
 				ModalDescription("Its people are signed out and shops can't send it orders. Orders already on the road can only be finished by the shop.").
 				Handle(set(companies.Suspended)).SuccessMessage("Suspended"),

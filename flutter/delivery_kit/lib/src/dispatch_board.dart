@@ -4,10 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:gofilament_admin/gofilament_admin.dart';
 
 import 'api.dart';
+import 'courier_dialogs.dart';
 
 /// Where staff hand deliveries out: what is ready, what is on the road, what
 /// came back and what arrived today. Several can be ticked and given to a
-/// driver or a delivery company in one go. Columns on a wide screen, tabs on
+/// driver, a delivery company or a courier in one go. Columns on a wide screen, tabs on
 /// a phone.
 class DispatchBoard extends StatefulWidget {
   const DispatchBoard({
@@ -78,8 +79,8 @@ class _DispatchBoardState extends State<DispatchBoard> {
           _Lane('waiting', tr('To collect'), const ['assigned'],
               tr('Nothing to collect'))
         else if (b.mayHandOver)
-          _Lane('waiting', tr('With a company'), const ['offered', 'assigned'],
-              tr('Nothing waits for a company')),
+          _Lane('waiting', tr('To be collected'), const ['offered', 'assigned'],
+              tr('Nothing waits to be collected')),
         _Lane(
           'out',
           tr('On the way'),
@@ -142,6 +143,7 @@ class _DispatchBoardState extends State<DispatchBoard> {
           _CarrierDialog(carriers: board.carriers, count: ids.length),
     );
     if (to == null || !mounted) return;
+    if (to.isCourier) return _sendWith(to, board, ids);
     await _run(() async {
       final r = await _api.assign(ids, to.id, _place);
       if (!mounted) return;
@@ -190,12 +192,56 @@ class _DispatchBoardState extends State<DispatchBoard> {
     });
   }
 
-  Future<void> _fail(DeliveryJob j) => _why(
-        j,
-        'failed',
-        tr("Couldn't deliver {number}", {'number': j.number}),
-        tr("Couldn't deliver"),
+  /// An outside courier needs a city for every order: staff check them first.
+  Future<void> _sendWith(Carrier to, BoardData board, List<String> ids) =>
+      _run(() async {
+        final sent = await showDialog<int>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => SendWithCourier(
+            api: _api,
+            carrier: to,
+            place: _place,
+            jobs: board.jobs.where((j) => ids.contains(j.id)).toList(),
+            onBoard: (b) {
+              if (mounted) _show(b);
+            },
+          ),
+        );
+        if (sent != null && sent > 0 && mounted) {
+          _say(tr('{n} booked with {name}', {'n': sent, 'name': to.name}));
+        }
+      });
+
+  Future<void> _labels(List<DeliveryJob> jobs) => _run(() async {
+        final pdf = await _api.labels([for (final j in jobs) j.id]);
+        final name = jobs.length == 1 ? jobs.first.tracking : 'labels';
+        if (!await saveFile('$name.pdf', pdf, 'application/pdf') && mounted) {
+          _say(tr("The labels can't be saved on this device."));
+        }
+      });
+
+  Future<void> _pickup(Carrier c, int parcels) => showDialog<void>(
+        context: context,
+        builder: (_) => CourierPickup(
+            api: _api, carrier: c, place: _place, parcels: parcels),
       );
+
+  bool _byCourier(DeliveryJob j) => j.carrier?.isCourier ?? false;
+
+  Future<void> _fail(DeliveryJob j) => _byCourier(j)
+      ? _why(
+          j,
+          'failed',
+          tr('{number} came back', {'number': j.number}),
+          tr('It came back'),
+        )
+      : _why(
+          j,
+          'failed',
+          tr("Couldn't deliver {number}", {'number': j.number}),
+          tr("Couldn't deliver"),
+        );
 
   Future<void> _decline(DeliveryJob j) => _why(
         j,
@@ -263,6 +309,7 @@ class _DispatchBoardState extends State<DispatchBoard> {
         return Column(
           children: [
             _header(board),
+            _couriers(board),
             if (_error != null)
               Text(
                 _error!,
@@ -383,7 +430,7 @@ class _DispatchBoardState extends State<DispatchBoard> {
                 for (final c in board.carriers)
                   Chip(
                     avatar: Icon(
-                      c.isCompany ? Icons.business : Icons.motorcycle,
+                      carrierIcon(c),
                       size: 18,
                       color: c.onDuty ? null : scheme.outline,
                     ),
@@ -404,6 +451,46 @@ class _DispatchBoardState extends State<DispatchBoard> {
             onPressed: _load,
             icon: const Icon(Icons.refresh),
           ),
+        ],
+      ),
+    );
+  }
+
+  /// What can be done for all the parcels that wait for a courier.
+  Widget _couriers(BoardData board) {
+    if (!board.mayAssign) return const SizedBox.shrink();
+    final booked = board.jobs
+        .where((j) =>
+            j.status == 'assigned' && _byCourier(j) && j.tracking.isNotEmpty)
+        .toList();
+    if (booked.isEmpty) return const SizedBox.shrink();
+    return Container(
+      alignment: Alignment.centerLeft,
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton.icon(
+            key: const Key('board-labels'),
+            onPressed: _busy ? null : () => _labels(booked),
+            icon: const Icon(Icons.print),
+            label: Text(booked.length == 1
+                ? tr('Print the label')
+                : tr('Print {n} labels', {'n': booked.length})),
+          ),
+          for (final c in board.carriers)
+            if (c.vehicles.isNotEmpty &&
+                booked.any((j) => j.carrier!.id == c.id))
+              OutlinedButton.icon(
+                key: Key('board-pickup-${c.id}'),
+                onPressed: _busy
+                    ? null
+                    : () => _pickup(
+                        c, booked.where((j) => j.carrier!.id == c.id).length),
+                icon: const Icon(Icons.local_shipping),
+                label: Text(tr('Ask {name} to collect', {'name': c.name})),
+              ),
         ],
       ),
     );
@@ -442,6 +529,8 @@ class _DispatchBoardState extends State<DispatchBoard> {
             'ready' when board.mayDecline => [decline],
             'waiting' when board.mayDecline => [move, decline],
             'waiting' => [
+                if (j.tracking.isNotEmpty)
+                  (label: tr('Print the label'), run: () => _labels([j])),
                 if (j.status == 'assigned')
                   (label: tr('It has left'), run: () => _mark(j, 'left')),
                 (label: tr('Take it back'), run: () => _mark(j, 'back')),
@@ -449,8 +538,13 @@ class _DispatchBoardState extends State<DispatchBoard> {
             // the shop can't move what a company has on the road
             'out' => [
                 (label: tr('Delivered'), run: () => _mark(j, 'delivered')),
-                (label: tr("Couldn't deliver"), run: () => _fail(j)),
-                if (j.carrier?.kind != 'company') move,
+                (
+                  label: _byCourier(j)
+                      ? tr('It came back')
+                      : tr("Couldn't deliver"),
+                  run: () => _fail(j)
+                ),
+                if (!(j.carrier?.isCompany ?? false) && !_byCourier(j)) move,
               ],
             _ => const [],
           };
@@ -536,6 +630,14 @@ class _DispatchBoardState extends State<DispatchBoard> {
                         : j.carrier!.name,
                   ),
                 ),
+              if (j.tracking.isNotEmpty)
+                SelectableText(
+                  tr('Parcel {number}', {'number': j.tracking}),
+                  style: muted,
+                ),
+              if (j.progress.isNotEmpty && lane.id != 'delivered')
+                Text(j.progress,
+                    style: TextStyle(color: theme.colorScheme.primary)),
               if (j.reason.isNotEmpty)
                 Text(
                   j.reason,
@@ -608,7 +710,7 @@ class _CarrierDialog extends StatelessWidget {
               onPressed: () => Navigator.pop(context, c),
               child: ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: Icon(c.isCompany ? Icons.business : Icons.motorcycle),
+                leading: Icon(carrierIcon(c)),
                 title: Text(c.name),
                 subtitle: Text(
                   [

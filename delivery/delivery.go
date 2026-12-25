@@ -91,18 +91,26 @@ type Job struct {
 	HandedIn bool `json:"handed_in,omitempty"`
 	// Pay is what the driver earns for it.
 	Pay int64 `json:"pay,omitempty"`
+	// Tracking is an outside courier's number of the parcel, and Progress
+	// what the courier last said about it.
+	Tracking string `json:"tracking,omitempty"`
+	Progress string `json:"progress,omitempty"`
 }
 
 // Carrier is who a job can go out with: a driver, or a delivery company.
 type Carrier struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// Kind is "driver" or "company".
+	// Kind is "driver", "company", or "courier" for an outside courier: a
+	// Sender sends jobs with those.
 	Kind string `json:"kind"`
 	// Out is how many jobs they have on the road.
 	Out int `json:"out"`
 	// OnDuty is that they take jobs now.
 	OnDuty bool `json:"on_duty"`
+	// Vehicles an outside courier can be asked to come with (none: it can't
+	// be asked for a pickup).
+	Vehicles []string `json:"vehicles,omitempty"`
 }
 
 // Me is the signed-in driver.
@@ -197,7 +205,8 @@ type Board struct {
 	MayHandOver bool `json:"may_hand_over,omitempty"`
 }
 
-// Place is a branch the board can show.
+// Place is a branch the board can show, or where an outside courier
+// delivers.
 type Place struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -225,4 +234,34 @@ type Decliner interface {
 type HandsOver interface {
 	HandOver(ctx context.Context, id string) error
 	TakeBack(ctx context.Context, id string) error
+}
+
+// Suggestion is what a job would be sent with, for staff to check. Place is
+// nil when the address doesn't say it clearly.
+type Suggestion struct {
+	ID       string `json:"id"`
+	Place    *Place `json:"place"`
+	Contents string `json:"contents"`
+}
+
+// Sender is a Dispatcher that sends jobs with outside couriers, which need
+// to know the city as they call it.
+type Sender interface {
+	// Suggest looks at the jobs' addresses.
+	Suggest(ctx context.Context, carrier string, ids []string) ([]Suggestion, error)
+	// CourierPlaces finds where the courier delivers.
+	CourierPlaces(ctx context.Context, carrier, search string) ([]Place, error)
+	Send(ctx context.Context, id, carrier, place, contents string) error
+	// Labels are the parcels' labels as one PDF.
+	Labels(ctx context.Context, ids []string) ([]byte, error)
+	// RequestPickup asks the courier to collect at a branch (Board.Place),
+	// and returns its answer.
+	RequestPickup(ctx context.Context, carrier, branch string, p Pickup) (string, error)
+}
+
+// Pickup is what a courier is told about parcels to collect.
+type Pickup struct {
+	Vehicle string `json:"vehicle"`
+	Parcels int    `json:"parcels"`
+	Note    string `json:"note"`
 }

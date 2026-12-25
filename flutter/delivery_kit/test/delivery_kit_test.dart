@@ -24,7 +24,9 @@ Map<String, dynamic> job(String id, String status,
 
 /// The server's delivery API, in memory.
 class FakeDelivery {
-  FakeDelivery(this.jobs, [this.may = const {}]);
+  FakeDelivery(this.jobs, [this.may = const {}, this.couriers = const []]);
+
+  final List<Map<String, dynamic>> couriers;
 
   /// What else the board allows.
   final Map<String, bool> may;
@@ -66,6 +68,7 @@ class FakeDelivery {
             'out': 2,
             'on_duty': false
           },
+          ...couriers,
         ],
         'may_assign': true,
         ...may,
@@ -101,6 +104,43 @@ class FakeDelivery {
         'assigned': (bodies.last['jobs'] as List).length - refused.length,
         'refused': refused
       });
+    }
+    if (path == '/board/suggest') {
+      return _json({
+        'suggestions': [
+          {
+            'id': '1',
+            'place': {'id': '45', 'name': 'Kohuwala, Colombo'},
+            'contents': '2 × Chicken kottu'
+          },
+          {'id': '2', 'place': null, 'contents': 'Rice'},
+        ]
+      });
+    }
+    if (path == '/board/courier-places') {
+      return _json({
+        'places': [
+          {'id': '9', 'name': 'Galle, Galle'}
+        ]
+      });
+    }
+    if (path == '/board/labels') {
+      return _json({'pdf': base64Encode(utf8.encode('%PDF-1'))});
+    }
+    if (path == '/board/pickup') {
+      return _json({'answer': 'A rider will come today.'});
+    }
+    if (path.endsWith('/send')) {
+      final id = path.split('/')[3];
+      if (id == refuse) {
+        return _json(
+            {'error': "Koombiyo doesn't know this phone number."}, 422);
+      }
+      jobs.firstWhere((j) => j['id'] == id)
+        ..['status'] = 'assigned'
+        ..['tracking'] = '100$id'
+        ..['carrier'] = couriers.first;
+      return _json(_board());
     }
     final m = RegExp(r'^/(driver|board)/jobs/(\w+)/(\w+)$').firstMatch(path);
     if (m != null) {
@@ -304,7 +344,7 @@ void main() {
     final fake = FakeDelivery(
         [job('1', 'offered'), job('2', 'assigned')], {'may_hand_over': true});
     await show(tester, DispatchBoard(api: fake.api()), const Size(1400, 900));
-    expect(find.text('With a company (2)'), findsOneWidget);
+    expect(find.text('To be collected (2)'), findsOneWidget);
     // it can't leave before the company accepts it
     await tester.tap(find.byKey(const Key('board-menu-1')));
     await tester.pumpAndSettle();
@@ -317,5 +357,84 @@ void main() {
     await tester.tap(find.text('It has left'));
     await tester.pumpAndSettle();
     expect(fake.calls, contains('POST /board/jobs/2/left'));
+  });
+
+  testWidgets('orders are sent with an outside courier', (tester) async {
+    final saved = <String>[];
+    final save = adminSaveFile;
+    addTearDown(() => adminSaveFile = save);
+    adminSaveFile = (name, bytes, type) async {
+      saved.add('$name ${utf8.decode(bytes)}');
+      return true;
+    };
+    final fake = FakeDelivery([
+      job('1', 'ready'),
+      job('2', 'ready'),
+    ], {
+      'may_hand_over': true
+    }, [
+      {
+        'id': 'company:3',
+        'name': 'Koombiyo',
+        'kind': 'courier',
+        'out': 0,
+        'on_duty': true,
+        'vehicles': ['Bike', 'Lorry']
+      }
+    ]);
+    await show(tester, DispatchBoard(api: fake.api()), const Size(1400, 900));
+    Future<void> tap(String key) async {
+      await tester.tap(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.byKey(const Key('board-labels')), findsNothing);
+    await tap('board-pick-1');
+    await tap('board-pick-2');
+    await tap('board-give');
+    await tap('board-carrier-company:3');
+    expect(find.text('Kohuwala, Colombo'), findsOneWidget);
+    // nothing is sent before every order has a city
+    await tap('courier-send');
+    expect(find.text('Choose the city.'), findsOneWidget);
+    expect(fake.calls.where((c) => c.endsWith('/send')), isEmpty);
+    await tap('courier-city-2');
+    await tester.enterText(find.byKey(const Key('courier-find')), 'gal');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await tap('courier-place-9');
+    // the one refused stays, with the reason
+    fake.refuse = '2';
+    await tap('courier-send');
+    expect(
+        find.text("Koombiyo doesn't know this phone number."), findsOneWidget);
+    expect(find.byKey(const Key('courier-city-1')), findsNothing);
+    fake.refuse = null;
+    await tap('courier-send');
+    expect(fake.bodies.last, containsPair('to', '9'));
+    expect(fake.bodies.last, containsPair('contents', 'Rice'));
+    expect(find.text('2 booked with Koombiyo'), findsOneWidget);
+    expect(find.text('Parcel 1001'), findsOneWidget);
+
+    await tap('board-labels');
+    expect(saved, ['labels.pdf %PDF-1']);
+    await tap('board-pickup-company:3');
+    await tap('pickup-ask');
+    expect(fake.bodies.last, containsPair('parcels', 2));
+    expect(fake.bodies.last, containsPair('vehicle', 'Bike'));
+    expect(find.text('A rider will come today.'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    // on the road only the courier has it: it can come back, not move
+    fake.jobs.first
+      ..['status'] = 'out'
+      ..['progress'] = 'Out for delivery';
+    await tester.tap(find.byTooltip('Refresh'));
+    await tester.pumpAndSettle();
+    expect(find.text('Out for delivery'), findsOneWidget);
+    await tap('board-menu-1');
+    expect(find.text('Give to someone else'), findsNothing);
+    expect(find.text('It came back'), findsOneWidget);
   });
 }

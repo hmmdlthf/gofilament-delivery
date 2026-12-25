@@ -10,7 +10,7 @@ The plugin draws and serves the screens. For your own drivers it keeps no delive
 | --- | --- |
 | `delivery` (Go) | Jobs, drivers, proof of delivery, and the interfaces `Driver` and `Dispatcher` |
 | `deliveryapi` (Go) | The JSON API of both screens under a panel, behind the panel's own sign-in |
-| `companies` (Go) | Delivery companies: people, agreed prices, jobs, cash owed, statements (`companies.Schema` for PostgreSQL) |
+| `companies` (Go) | Delivery companies: people, agreed prices, jobs, cash owed, statements (`companies.Schema` for PostgreSQL). Outside couriers too: accounts, booking, labels, tracking |
 | `companypanel` (Go) | A company's own panel, and the screens for shops and for the platform |
 | `flutter/delivery_kit` (Flutter) | `DriverScreen` and `DispatchBoard` |
 
@@ -30,6 +30,30 @@ companypanel.Routes(app.Router, panel, m)
 ```
 
 A shop calls `Offer` for an order, `HandOver` when it leaves (and is billed) and `Cancel` to take it back. The company accepts it and gives it to a driver. Read `Unseen`, update the order, then call `Seen`; `OnChange` only says that there is something to read, so also sweep `Unseen` now and then. The tables belong to no tenant: use a connection that is not a shop's own session.
+
+## Outside couriers
+
+A courier such as Koombiyo has its own system: orders are booked over its API. The couriers themselves are in golaravel's [`pkg/courier`](https://github.com/hmmdlthf/golaravel/blob/master/docs/couriers.md); this plugin keeps the accounts and the parcels.
+
+```go
+m := companies.New(db, companies.Options{
+	Couriers:  []courier.Courier{koombiyo.New(koombiyo.Options{})},
+	Encrypter: session.NewEncrypter(key), // the keys are kept encrypted
+})
+shop.Resource(companypanel.Couriers(m, companypanel.CourierOptions{Shop: shopOf, May: mayManage, SiteURL: url}))
+platform.Resources(companypanel.Couriers(m, companypanel.CourierOptions{May: isStaff, SiteURL: url}),
+	companypanel.CourierBalances(m, "Billing", isStaff))
+companypanel.CourierHooks(app.Router, m) // status updates, when the courier sends them
+// every minute:
+_ = m.CheckCouriers(ctx, 50)
+```
+
+- A shop enters its own keys, and the courier pays the shop. Or the platform enters its keys and offers them: shops then need none, the courier pays the platform, and Courier balances shows what the platform owes each shop.
+- `Offer` with a `Parcel` books at once, or refuses with the courier's reason. When the courier doesn't answer, it asks whether the parcel was booked instead of booking it twice.
+- `Cancel` cancels the booking. `HandOver` refuses when the money to collect changed since the booking.
+- A parcel is only delivered when the courier says so. One the courier sends back stays on the road, with what the courier says about it, until the shop has it again.
+- A status update from outside is never believed: it only makes the plugin ask the courier.
+- A `Dispatcher` that is also a `delivery.Sender` gets the board's courier screens: staff check the city of each order, send several at once, print the labels and ask for a pickup.
 
 The database tests need `TEST_DB_URL`, and are skipped without it.
 

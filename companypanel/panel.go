@@ -337,6 +337,9 @@ func linkRow(l companies.Link, name string) *LinkRow {
 	cur := l.Shop.Currency
 	r := &LinkRow{ID: strconv.FormatInt(l.ID, 10), Name: name, State: linkStates[l.Status], Prices: priceList(l.Prices, cur),
 		Owed: payment.FormatMoney(l.Owed, cur), Charges: payment.FormatMoney(l.Charges, cur), Due: payment.FormatMoney(l.Owed-l.Charges, cur), link: l}
+	if l.Courier != "" {
+		r.Prices = "As the courier charges"
+	}
 	if l.Proposed != nil {
 		r.State, r.Proposed = "New prices", priceList(l.Proposed, cur)
 	}
@@ -393,7 +396,7 @@ func shops(m *companies.Manager) *filament.BaseResource[*LinkRow] {
 				Handle(do(m.Accept)).SuccessMessage("Accepted"),
 			tables.Action[*LinkRow]("refuse").Label("Decline").Icon("heroicon-x-mark").Color("danger").Visible(asks).
 				RequiresConfirmation().Handle(do(m.Refuse)).SuccessMessage("Declined"),
-			tables.Action[*LinkRow]("end").Label("Stop working together").Icon("heroicon-no-symbol").Color("danger").
+			tables.Action[*LinkRow]("end").Label("Stop working together").Icon("heroicon-x-circle").Color("danger").
 				Visible(func(r *LinkRow) bool { return r.link.Status == companies.Linked }).RequiresConfirmation().
 				ModalDescription("The shop can't send you orders any more. Money still owed stays on the list until it is settled.").
 				Handle(do(func(ctx context.Context, company, id int64) error { return m.End(ctx, id, company, "") })).SuccessMessage("Ended"),

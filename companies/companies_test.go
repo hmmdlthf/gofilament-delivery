@@ -326,7 +326,7 @@ func TestCompanyBoard(t *testing.T) {
 	must(t, disp.Assign(ctx, r1.ID, strconv.FormatInt(d.ID, 10)))
 	board, err := disp.Board(ctx, "")
 	must(t, err)
-	if len(board.Jobs) != 2 || len(board.Carriers) != 1 || board.Carriers[0].Out != 1 {
+	if len(board.Jobs) != 2 || len(board.Carriers) != 1 || board.Carriers[0].Out != 0 { // assigned, not on the road yet
 		t.Fatalf("%+v", board)
 	}
 	// moved on the road, and finished for the driver
