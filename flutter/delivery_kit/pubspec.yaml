@@ -1,0 +1,25 @@
+name: delivery_kit
+description: The delivery screens of a GoFilament panel, a driver's jobs with proof of delivery and a dispatch board. The server side is the Go module gofilament-delivery.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+  flutter: '>=3.22.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # gofilament checked out beside this repository, as in the apps using it
+  gofilament_admin:
+    path: ../../../gofilament/flutter/gofilament_admin
+  image_picker: ^1.2.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  http: ^1.2.0
+
+flutter:
+  uses-material-design: true

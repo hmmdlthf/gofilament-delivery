@@ -1,0 +1,10 @@
+*.test
+*.out
+/bin/
+.claude/
+go.work
+go.work.sum
+.dart_tool/
+build/
+pubspec.lock
+.flutter-plugins-dependencies
