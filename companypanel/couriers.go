@@ -136,7 +136,7 @@ func Couriers(m *companies.Manager, o CourierOptions) *filament.BaseResource[*Co
 				Visible(func(r *CourierRow) bool { return r.a.ID != 0 && r.a.Status != companies.Active }).VisibleUsing(may).Authorize(may).
 				RequiresConfirmation().ModalDescription("Shops can send parcels with your account. The courier pays you the money it collects, and you pay each shop its share: Courier balances shows how much.").
 				Handle(set(companies.Active)).SuccessMessage("Shops can use it"),
-			tables.Action[*CourierRow]("stop").Label("Stop offering it").Icon("heroicon-no-symbol").Color("danger").
+			tables.Action[*CourierRow]("stop").Label("Stop offering it").Icon("heroicon-x-circle").Color("danger").
 				Visible(func(r *CourierRow) bool { return r.a.ID != 0 && r.a.Status == companies.Active }).VisibleUsing(may).Authorize(may).
 				RequiresConfirmation().ModalDescription("Shops can't send new parcels with your account. Those already booked go on.").
 				Handle(set(companies.Suspended)).SuccessMessage("Stopped"))
@@ -148,7 +148,7 @@ func Couriers(m *companies.Manager, o CourierOptions) *filament.BaseResource[*Co
 				Handle(do(func(ctx context.Context, s companies.Shop, r *CourierRow, _ map[string]any) error {
 					return m.UsePlatform(ctx, s, r.a.ID)
 				})).SuccessMessage("You can send parcels with it"),
-			tables.Action[*CourierRow]("disconnect").Label("Stop using it").Icon("heroicon-no-symbol").Color("danger").
+			tables.Action[*CourierRow]("disconnect").Label("Stop using it").Icon("heroicon-x-circle").Color("danger").
 				Visible(func(r *CourierRow) bool { return r.a.LinkID != 0 }).VisibleUsing(may).Authorize(may).
 				RequiresConfirmation().ModalDescription("Your own keys are deleted. Money the courier still owes you stays on Delivery companies.").
 				Handle(do(func(ctx context.Context, s companies.Shop, r *CourierRow, _ map[string]any) error {
@@ -166,7 +166,7 @@ func Couriers(m *companies.Manager, o CourierOptions) *filament.BaseResource[*Co
 		return t.Columns(append(cols,
 			tables.BadgeColumn[*CourierRow]("state").Label("State").Colors(map[string]string{"Ready": "success", "Shops can use it": "success",
 				"Not connected": "gray", "Not used": "gray", "Only connected": "warning"}),
-			tables.TextColumn[*CourierRow]("updates").Label("Address for status updates (enter it in the courier's portal)"),
+			tables.TextColumn[*CourierRow]("updates").Label("Address for the courier's status updates").Copyable(),
 		)...).Actions(actions...)
 	})
 	rows(res, func(r *CourierRow) string { return r.ID }, func(r *CourierRow) string { return r.Name + " " + r.Account }, func(ctx *filament.Context) ([]*CourierRow, error) {

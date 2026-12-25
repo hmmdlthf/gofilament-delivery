@@ -396,7 +396,7 @@ func shops(m *companies.Manager) *filament.BaseResource[*LinkRow] {
 				Handle(do(m.Accept)).SuccessMessage("Accepted"),
 			tables.Action[*LinkRow]("refuse").Label("Decline").Icon("heroicon-x-mark").Color("danger").Visible(asks).
 				RequiresConfirmation().Handle(do(m.Refuse)).SuccessMessage("Declined"),
-			tables.Action[*LinkRow]("end").Label("Stop working together").Icon("heroicon-no-symbol").Color("danger").
+			tables.Action[*LinkRow]("end").Label("Stop working together").Icon("heroicon-x-circle").Color("danger").
 				Visible(func(r *LinkRow) bool { return r.link.Status == companies.Linked }).RequiresConfirmation().
 				ModalDescription("The shop can't send you orders any more. Money still owed stays on the list until it is settled.").
 				Handle(do(func(ctx context.Context, company, id int64) error { return m.End(ctx, id, company, "") })).SuccessMessage("Ended"),

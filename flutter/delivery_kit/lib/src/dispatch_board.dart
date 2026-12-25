@@ -464,7 +464,8 @@ class _DispatchBoardState extends State<DispatchBoard> {
             j.status == 'assigned' && _byCourier(j) && j.tracking.isNotEmpty)
         .toList();
     if (booked.isEmpty) return const SizedBox.shrink();
-    return Padding(
+    return Container(
+      alignment: Alignment.centerLeft,
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
       child: Wrap(
         spacing: 8,
