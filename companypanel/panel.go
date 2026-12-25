@@ -265,7 +265,11 @@ func priceList(p companies.Prices, currency string) string {
 		}
 	}
 	if v, ok := p[""]; ok {
-		out = append(out, "Elsewhere "+payment.FormatMoney(v, currency))
+		price := payment.FormatMoney(v, currency)
+		if len(out) > 0 {
+			price = "Elsewhere " + price
+		}
+		out = append(out, price)
 	}
 	return strings.Join(out, ", ")
 }

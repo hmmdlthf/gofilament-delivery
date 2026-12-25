@@ -126,7 +126,7 @@ func (d *dispatcher) Board(ctx context.Context, _ string) (*delivery.Board, erro
 	}
 	load := map[string]int{}
 	for _, j := range out.Jobs {
-		if j.Carrier != nil && (j.Status == delivery.Out || j.Status == delivery.Assigned) {
+		if j.Carrier != nil && j.Status == delivery.Out {
 			load[j.Carrier.ID]++
 		}
 	}
