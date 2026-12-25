@@ -1,0 +1,91 @@
+-- Delivery companies (package companies). They are nobody's tenant: one
+-- company serves many shops. Money is in hundredths.
+CREATE TABLE IF NOT EXISTS delivery_companies (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    phone TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'suspended')),
+    created_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS delivery_companies_email_idx ON delivery_companies (lower(email));
+
+CREATE TABLE IF NOT EXISTS delivery_company_members (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES delivery_companies (id),
+    name TEXT NOT NULL,
+    login TEXT NOT NULL,
+    phone TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('manager', 'driver')),
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    on_duty BOOLEAN NOT NULL DEFAULT TRUE,
+    -- raised to sign the member out everywhere
+    token_version BIGINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS delivery_company_members_login_idx ON delivery_company_members (lower(login));
+CREATE INDEX IF NOT EXISTS delivery_company_members_company_idx ON delivery_company_members (company_id);
+
+-- a shop and a company that work together, or were asked to
+CREATE TABLE IF NOT EXISTS delivery_links (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES delivery_companies (id),
+    shop_id TEXT NOT NULL,
+    shop_name TEXT NOT NULL,
+    currency TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'invited' CHECK (status IN ('invited', 'active', 'ended')),
+    -- {"": default price, "area": price}; proposed ones wait for the company
+    prices JSONB NOT NULL DEFAULT '{}',
+    proposed JSONB,
+    created_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS delivery_links_open_idx ON delivery_links (company_id, shop_id) WHERE status <> 'ended';
+CREATE INDEX IF NOT EXISTS delivery_links_shop_idx ON delivery_links (shop_id);
+
+CREATE TABLE IF NOT EXISTS delivery_statements (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    link_id BIGINT NOT NULL REFERENCES delivery_links (id),
+    jobs BIGINT NOT NULL,
+    collected BIGINT NOT NULL,
+    charges BIGINT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    settled_at TIMESTAMPTZ,
+    reference TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS delivery_statements_link_idx ON delivery_statements (link_id);
+
+CREATE SEQUENCE IF NOT EXISTS delivery_jobs_seq;
+CREATE TABLE IF NOT EXISTS delivery_jobs (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    link_id BIGINT NOT NULL REFERENCES delivery_links (id),
+    company_id BIGINT NOT NULL REFERENCES delivery_companies (id),
+    shop_id TEXT NOT NULL,
+    -- the shop's own id of the order
+    ref TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('offered', 'ready', 'assigned', 'out', 'delivered', 'failed', 'declined', 'cancelled')),
+    driver_id BIGINT REFERENCES delivery_company_members (id),
+    collect BIGINT NOT NULL DEFAULT 0 CHECK (collect >= 0),
+    fee BIGINT NOT NULL DEFAULT 0 CHECK (fee >= 0),
+    proof TEXT NOT NULL DEFAULT '',
+    proof_path TEXT NOT NULL DEFAULT '',
+    receiver TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    due_at TIMESTAMPTZ,
+    -- number, customer, phone, address, items... as the shop sent them
+    body JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    out_at TIMESTAMPTZ,
+    done_at TIMESTAMPTZ,
+    statement_id BIGINT REFERENCES delivery_statements (id),
+    -- every change takes the next number; the shop has seen up to seen
+    change BIGINT NOT NULL,
+    seen BIGINT NOT NULL DEFAULT 0
+);
+-- an order is with one company at a time
+CREATE UNIQUE INDEX IF NOT EXISTS delivery_jobs_open_idx ON delivery_jobs (shop_id, ref)
+    WHERE status IN ('offered', 'ready', 'assigned', 'out');
+CREATE INDEX IF NOT EXISTS delivery_jobs_company_idx ON delivery_jobs (company_id, status);
+CREATE INDEX IF NOT EXISTS delivery_jobs_driver_idx ON delivery_jobs (driver_id, status);
+CREATE INDEX IF NOT EXISTS delivery_jobs_owed_idx ON delivery_jobs (link_id) WHERE status = 'delivered' AND statement_id IS NULL;
+CREATE INDEX IF NOT EXISTS delivery_jobs_unseen_idx ON delivery_jobs (change) WHERE seen < change;

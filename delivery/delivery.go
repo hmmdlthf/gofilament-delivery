@@ -191,6 +191,10 @@ type Board struct {
 	Place  string  `json:"place,omitempty"`
 	// MayAssign is that the user may hand jobs out, not only look.
 	MayAssign bool `json:"may_assign"`
+	// MayDecline and MayHandOver are set for a Dispatcher that is also a
+	// Decliner, or a HandsOver.
+	MayDecline  bool `json:"may_decline,omitempty"`
+	MayHandOver bool `json:"may_hand_over,omitempty"`
 }
 
 // Place is a branch the board can show.
@@ -207,4 +211,18 @@ type Dispatcher interface {
 	// Deliver and Fail mark a job for a driver who can't.
 	Deliver(ctx context.Context, id string) error
 	Fail(ctx context.Context, id, reason string) error
+}
+
+// Decliner is a Dispatcher whose jobs are offered by others, such as a
+// delivery company's: it can turn one down until it is collected.
+type Decliner interface {
+	Decline(ctx context.Context, id, reason string) error
+}
+
+// HandsOver is a Dispatcher that gives jobs to carriers who collect them
+// later, such as a shop that uses a delivery company: it says when a job
+// left, or takes it back before that.
+type HandsOver interface {
+	HandOver(ctx context.Context, id string) error
+	TakeBack(ctx context.Context, id string) error
 }
