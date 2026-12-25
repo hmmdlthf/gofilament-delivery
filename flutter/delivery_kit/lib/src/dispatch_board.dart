@@ -24,13 +24,19 @@ class DispatchBoard extends StatefulWidget {
 }
 
 class _Lane {
-  const _Lane(this.id, this.label, this.statuses, this.empty);
+  const _Lane(
+    this.id,
+    this.label,
+    this.statuses,
+    this.empty, {
+    this.pick = false,
+  });
 
   final String id, label, empty;
   final List<String> statuses;
 
   /// Jobs that can be ticked and given out together.
-  bool get pick => id == 'ready' || id == 'failed';
+  final bool pick;
 }
 
 class _DispatchBoardState extends State<DispatchBoard> {
@@ -58,31 +64,34 @@ class _DispatchBoardState extends State<DispatchBoard> {
     super.dispose();
   }
 
-  List<_Lane> get _lanes => [
+  /// A company's board starts with what shops offer it; a shop that uses
+  /// companies also sees what waits for one to collect.
+  List<_Lane> _lanesOf(BoardData b) => [
+        if (b.mayDecline)
+          _Lane('ready', tr('New'), const ['offered', 'ready'],
+              tr('No new deliveries'), pick: true)
+        else
+          _Lane('ready', tr('Ready to go'), const ['ready'],
+              tr('Nothing is waiting to go out'),
+              pick: true),
+        if (b.mayDecline)
+          _Lane('waiting', tr('To collect'), const ['assigned'],
+              tr('Nothing to collect'))
+        else if (b.mayHandOver)
+          _Lane('waiting', tr('With a company'), const ['offered', 'assigned'],
+              tr('Nothing waits for a company')),
         _Lane(
-            'ready',
-            tr('Ready to go'),
-            const [
-              'ready',
-            ],
-            tr('Nothing is waiting to go out')),
-        _Lane(
-            'out',
-            tr('On the way'),
-            const [
-              'offered',
-              'assigned',
-              'out',
-            ],
-            tr('Nothing is on the road')),
-        _Lane('failed', tr('Came back'), const ['failed'],
-            tr('Nothing came back')),
-        _Lane(
-            'delivered',
-            tr('Delivered today'),
-            const [
-              'delivered',
-            ],
+          'out',
+          tr('On the way'),
+          b.mayDecline || b.mayHandOver
+              ? const ['out']
+              : const ['offered', 'assigned', 'out'],
+          tr('Nothing is on the road'),
+        ),
+        _Lane('failed', b.mayDecline ? tr("Couldn't deliver") : tr('Came back'),
+            const ['failed'], tr('Nothing came back'),
+            pick: !b.mayDecline),
+        _Lane('delivered', tr('Delivered today'), const ['delivered'],
             tr('Nothing delivered yet today')),
       ];
 
@@ -100,8 +109,9 @@ class _DispatchBoardState extends State<DispatchBoard> {
         _board = board;
         _error = null;
         final free = {
-          for (final j in board.jobs)
-            if (j.status == 'ready' || j.status == 'failed') j.id,
+          for (final l in _lanesOf(board).where((l) => l.pick))
+            for (final j in board.jobs)
+              if (l.statuses.contains(j.status)) j.id,
         };
         _picked.removeWhere((id) => !free.contains(id));
       });
@@ -180,12 +190,31 @@ class _DispatchBoardState extends State<DispatchBoard> {
     });
   }
 
-  Future<void> _fail(DeliveryJob j) async {
+  Future<void> _fail(DeliveryJob j) => _why(
+        j,
+        'failed',
+        tr("Couldn't deliver {number}", {'number': j.number}),
+        tr("Couldn't deliver"),
+      );
+
+  Future<void> _decline(DeliveryJob j) => _why(
+        j,
+        'decline',
+        tr('Decline {number}', {'number': j.number}),
+        tr('Decline'),
+      );
+
+  Future<void> _why(
+    DeliveryJob j,
+    String act,
+    String title,
+    String button,
+  ) async {
     final text = TextEditingController();
     final reason = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(tr("Couldn't deliver {number}", {'number': j.number})),
+        title: Text(title),
         content: TextField(
           key: const Key('board-reason'),
           controller: text,
@@ -200,13 +229,13 @@ class _DispatchBoardState extends State<DispatchBoard> {
           FilledButton(
             key: const Key('board-reason-ok'),
             onPressed: () => Navigator.pop(ctx, text.text.trim()),
-            child: Text(tr("Couldn't deliver")),
+            child: Text(button),
           ),
         ],
       ),
     );
     if (reason == null || !mounted) return;
-    await _mark(j, 'failed', reason: reason);
+    await _mark(j, act, reason: reason);
   }
 
   Future<void> _mark(DeliveryJob j, String act, {String reason = ''}) =>
@@ -228,7 +257,7 @@ class _DispatchBoardState extends State<DispatchBoard> {
     return LayoutBuilder(
       builder: (context, box) {
         final wide = box.maxWidth >= 900;
-        final lanes = _lanes;
+        final lanes = _lanesOf(board);
         List<DeliveryJob> of(_Lane l) =>
             board.jobs.where((j) => l.statuses.contains(j.status)).toList();
         return Column(
@@ -365,7 +394,8 @@ class _DispatchBoardState extends State<DispatchBoard> {
                     ),
                   ),
                 if (board.carriers.isEmpty)
-                  Text(tr('No drivers yet. Add a user with the Rider role.')),
+                  Text(tr(
+                      'There is nobody to give it to yet. Add a driver first.')),
               ],
             ),
           ),
@@ -404,6 +434,26 @@ class _DispatchBoardState extends State<DispatchBoard> {
     final picked = _picked.contains(j.id);
     final due = j.due;
     final muted = TextStyle(color: theme.colorScheme.onSurfaceVariant);
+    final decline = (label: tr('Decline'), run: () => _decline(j));
+    final move = (label: tr('Give to someone else'), run: () => _give([j.id]));
+    final List<({String label, VoidCallback run})> menu = !board.mayAssign
+        ? const []
+        : switch (lane.id) {
+            'ready' when board.mayDecline => [decline],
+            'waiting' when board.mayDecline => [move, decline],
+            'waiting' => [
+                if (j.status == 'assigned')
+                  (label: tr('It has left'), run: () => _mark(j, 'left')),
+                (label: tr('Take it back'), run: () => _mark(j, 'back')),
+              ],
+            // the shop can't move what a company has on the road
+            'out' => [
+                (label: tr('Delivered'), run: () => _mark(j, 'delivered')),
+                (label: tr("Couldn't deliver"), run: () => _fail(j)),
+                if (j.carrier?.kind != 'company') move,
+              ],
+            _ => const [],
+          };
     void toggle() =>
         setState(() => picked ? _picked.remove(j.id) : _picked.add(j.id));
     return Card(
@@ -461,6 +511,13 @@ class _DispatchBoardState extends State<DispatchBoard> {
                 ],
               ),
               const SizedBox(height: 4),
+              if (j.shop.isNotEmpty)
+                Text(
+                  j.shop,
+                  style: TextStyle(color: theme.colorScheme.primary),
+                ),
+              if (lane.id == 'waiting' && j.status == 'offered')
+                Text(tr('Not answered yet'), style: muted),
               Text(j.customer),
               if (j.address.isNotEmpty)
                 Text(
@@ -505,24 +562,14 @@ class _DispatchBoardState extends State<DispatchBoard> {
                       onPressed: () => _api.open(j.proofUrl),
                       child: Text(tr('Proof')),
                     ),
-                  if (board.mayAssign && lane.id == 'out')
+                  if (menu.isNotEmpty)
                     PopupMenuButton<VoidCallback>(
                       key: Key('board-menu-${j.id}'),
                       enabled: !_busy,
                       onSelected: (run) => run(),
                       itemBuilder: (_) => [
-                        PopupMenuItem(
-                          value: () => _mark(j, 'delivered'),
-                          child: Text(tr('Delivered')),
-                        ),
-                        PopupMenuItem(
-                          value: () => _fail(j),
-                          child: Text(tr("Couldn't deliver")),
-                        ),
-                        PopupMenuItem(
-                          value: () => _give([j.id]),
-                          child: Text(tr('Give to someone else')),
-                        ),
+                        for (final m in menu)
+                          PopupMenuItem(value: m.run, child: Text(m.label)),
                       ],
                     ),
                 ],
@@ -552,8 +599,8 @@ class _CarrierDialog extends StatelessWidget {
           if (carriers.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-              child:
-                  Text(tr('No drivers yet. Add a user with the Rider role.')),
+              child: Text(
+                  tr('There is nobody to give it to yet. Add a driver first.')),
             ),
           for (final c in carriers)
             SimpleDialogOption(

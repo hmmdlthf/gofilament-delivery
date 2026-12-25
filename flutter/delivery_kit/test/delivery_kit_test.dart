@@ -24,7 +24,10 @@ Map<String, dynamic> job(String id, String status,
 
 /// The server's delivery API, in memory.
 class FakeDelivery {
-  FakeDelivery(this.jobs);
+  FakeDelivery(this.jobs, [this.may = const {}]);
+
+  /// What else the board allows.
+  final Map<String, bool> may;
 
   final List<Map<String, dynamic>> jobs;
   final calls = <String>[];
@@ -65,6 +68,7 @@ class FakeDelivery {
           },
         ],
         'may_assign': true,
+        ...may,
       };
 
   Future<http.Response> _handle(http.Request r) async {
@@ -268,5 +272,50 @@ void main() {
     await tester.tap(find.text('Delivered').last);
     await tester.pumpAndSettle();
     expect(fake.calls, contains('POST /board/jobs/4/delivered'));
+  });
+
+  testWidgets('a company sees whose job it is and can decline it',
+      (tester) async {
+    final fake = FakeDelivery([
+      {...job('1', 'offered'), 'shop': 'Sweet Corner'},
+      job('2', 'assigned'),
+      job('3', 'failed'),
+    ], {
+      'may_decline': true
+    });
+    await show(tester, DispatchBoard(api: fake.api()), const Size(1400, 900));
+    expect(find.text('New (1)'), findsOneWidget);
+    expect(find.text('To collect (1)'), findsOneWidget);
+    expect(find.text('Sweet Corner'), findsOneWidget);
+    // one that came back is the shop's to send again
+    expect(find.byKey(const Key('board-pick-3')), findsNothing);
+    await tester.tap(find.byKey(const Key('board-menu-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Decline'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('board-reason')), 'Too far');
+    await tester.tap(find.byKey(const Key('board-reason-ok')));
+    await tester.pumpAndSettle();
+    expect(fake.calls, contains('POST /board/jobs/1/decline'));
+    expect(fake.bodies.last['reason'], 'Too far');
+  });
+
+  testWidgets('a shop says when a company collected an order', (tester) async {
+    final fake = FakeDelivery(
+        [job('1', 'offered'), job('2', 'assigned')], {'may_hand_over': true});
+    await show(tester, DispatchBoard(api: fake.api()), const Size(1400, 900));
+    expect(find.text('With a company (2)'), findsOneWidget);
+    // it can't leave before the company accepts it
+    await tester.tap(find.byKey(const Key('board-menu-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('It has left'), findsNothing);
+    await tester.tap(find.text('Take it back'));
+    await tester.pumpAndSettle();
+    expect(fake.calls, contains('POST /board/jobs/1/back'));
+    await tester.tap(find.byKey(const Key('board-menu-2')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('It has left'));
+    await tester.pumpAndSettle();
+    expect(fake.calls, contains('POST /board/jobs/2/left'));
   });
 }

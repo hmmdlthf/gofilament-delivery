@@ -159,6 +159,24 @@ func Register(r *router.Router, p *filament.Panel, o Options) {
 			"failed": func(ctx context.Context, d delivery.Dispatcher, id string, in jobInput) error {
 				return d.Fail(ctx, id, in.Reason)
 			},
+			"decline": func(ctx context.Context, d delivery.Dispatcher, id string, in jobInput) error {
+				if v, ok := d.(delivery.Decliner); ok {
+					return v.Decline(ctx, id, in.Reason)
+				}
+				return delivery.ErrNotFound
+			},
+			"left": func(ctx context.Context, d delivery.Dispatcher, id string, _ jobInput) error {
+				if v, ok := d.(delivery.HandsOver); ok {
+					return v.HandOver(ctx, id)
+				}
+				return delivery.ErrNotFound
+			},
+			"back": func(ctx context.Context, d delivery.Dispatcher, id string, _ jobInput) error {
+				if v, ok := d.(delivery.HandsOver); ok {
+					return v.TakeBack(ctx, id)
+				}
+				return delivery.ErrNotFound
+			},
 		} {
 			r.POST(base+"/board/jobs/:id/"+name, board(func(c *gcontext.Context, ctx context.Context, d delivery.Dispatcher) (any, error) {
 				var in jobInput
@@ -197,6 +215,9 @@ func boardOf(ctx context.Context, d delivery.Dispatcher, place string) (*deliver
 		return nil, err
 	}
 	b.Jobs = orEmpty(b.Jobs)
+	_, decliner := d.(delivery.Decliner)
+	_, handsOver := d.(delivery.HandsOver)
+	b.MayDecline, b.MayHandOver = decliner && b.MayAssign, handsOver && b.MayAssign
 	if b.Carriers == nil {
 		b.Carriers = []delivery.Carrier{}
 	}

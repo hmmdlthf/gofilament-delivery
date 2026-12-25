@@ -164,7 +164,12 @@ func notFound(err error) error {
 // ------------------------------------------------------------ companies and people
 
 // NewCompany is a company signing up, with its first manager.
-type NewCompany struct{ Name, Email, Phone, Person, Password string }
+type NewCompany struct {
+	Name, Email, Phone, Person, Password string
+	// PasswordHash is used instead of Password when the app hashed it
+	// already (golaravel's hash.Make).
+	PasswordHash string
+}
 
 // Create signs a company up. It is Pending until SetStatus.
 func (m *Manager) Create(ctx context.Context, in NewCompany) (*Company, error) {
@@ -188,7 +193,7 @@ func (m *Manager) Create(ctx context.Context, in NewCompany) (*Company, error) {
 		if strings.TrimSpace(in.Person) == "" {
 			in.Person = in.Name
 		}
-		_, err = m.addMember(ctx, tx, c.ID, NewMember{Name: in.Person, Login: in.Email, Phone: in.Phone, Password: in.Password, Role: RoleManager})
+		_, err = m.addMember(ctx, tx, c.ID, NewMember{Name: in.Person, Login: in.Email, Phone: in.Phone, Password: in.Password, Role: RoleManager, hash: in.PasswordHash})
 		return err
 	})
 	if err != nil {
@@ -236,7 +241,11 @@ func (m *Manager) Companies(ctx context.Context) ([]Company, error) {
 }
 
 // NewMember is someone a company adds.
-type NewMember struct{ Name, Login, Phone, Password, Role string }
+type NewMember struct {
+	Name, Login, Phone, Password, Role string
+
+	hash string
+}
 
 // AddMember adds a driver or a manager to a company.
 func (m *Manager) AddMember(ctx context.Context, companyID int64, in NewMember) (*Member, error) {
@@ -257,11 +266,14 @@ func (m *Manager) addMember(ctx context.Context, tx *sql.Tx, companyID int64, in
 	if b.Role != RoleManager && b.Role != RoleDriver {
 		return nil, fmt.Errorf("companies: unknown role %q", b.Role)
 	}
-	h, err := password(in.Password)
-	if err != nil {
-		return nil, err
+	h := in.hash
+	if h == "" {
+		var err error
+		if h, err = password(in.Password); err != nil {
+			return nil, err
+		}
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO delivery_company_members (company_id, name, login, phone, password_hash, role, created_at)
+	err := tx.QueryRowContext(ctx, `INSERT INTO delivery_company_members (company_id, name, login, phone, password_hash, role, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id`,
 		companyID, b.Name, b.Login, b.Phone, h, b.Role, m.o.Now()).Scan(&b.ID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -350,6 +362,38 @@ func (m *Manager) SetPassword(ctx context.Context, companyID, id int64, pass str
 	}
 	return m.one(ctx, `UPDATE delivery_company_members SET password_hash = $3, token_version = token_version + 1
 		WHERE id = $1 AND company_id = $2`, id, companyID, h)
+}
+
+// PasswordHash is a member's stored password, and SetPasswordHash stores a
+// new one made with golaravel's hash.Make, for a panel's profile page. The
+// member stays signed in.
+func (m *Manager) PasswordHash(ctx context.Context, id int64) (string, error) {
+	var h string
+	err := m.db.QueryRowContext(ctx, `SELECT password_hash FROM delivery_company_members WHERE id = $1`, id).Scan(&h)
+	return h, notFound(err)
+}
+
+func (m *Manager) SetPasswordHash(ctx context.Context, id int64, h string) error {
+	return m.one(ctx, `UPDATE delivery_company_members SET password_hash = $2 WHERE id = $1`, id, h)
+}
+
+// SetName changes a member's name.
+func (m *Manager) SetName(ctx context.Context, id int64, name string) error {
+	if name = strings.TrimSpace(name); name == "" {
+		return delivery.Error("Enter a name.")
+	}
+	return m.one(ctx, `UPDATE delivery_company_members SET name = $2 WHERE id = $1`, id, name)
+}
+
+// Company returns a company.
+func (m *Manager) Company(ctx context.Context, id int64) (*Company, error) {
+	var c Company
+	err := m.db.QueryRowContext(ctx, `SELECT id, name, email, phone, status, created_at FROM delivery_companies WHERE id = $1`, id).
+		Scan(&c.ID, &c.Name, &c.Email, &c.Phone, &c.Status, &c.CreatedAt)
+	if err != nil {
+		return nil, notFound(err)
+	}
+	return &c, nil
 }
 
 // SetActive lets a member in or keeps them out. Someone with deliveries on

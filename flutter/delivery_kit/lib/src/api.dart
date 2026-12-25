@@ -112,13 +112,21 @@ class BoardData {
             (id: _str(m['id']), name: _str(m['name'])),
         ],
         place = _str(j['place']),
-        mayAssign = j['may_assign'] == true;
+        mayAssign = j['may_assign'] == true,
+        mayDecline = j['may_decline'] == true,
+        mayHandOver = j['may_hand_over'] == true;
 
   final List<DeliveryJob> jobs;
   final List<Carrier> carriers;
   final List<({String id, String name})> places;
   final String place;
   final bool mayAssign;
+
+  /// The jobs are offered by others and can be turned down (a company).
+  final bool mayDecline;
+
+  /// Carriers collect later: say when a job left, or take it back.
+  final bool mayHandOver;
 }
 
 /// The result of handing out several deliveries at once.

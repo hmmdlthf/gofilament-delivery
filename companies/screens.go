@@ -170,3 +170,13 @@ func (d *dispatcher) Fail(ctx context.Context, id, reason string) error {
 	_, err = d.m.FailJob(ctx, d.b.CompanyID, 0, n, reason)
 	return err
 }
+
+// Decline turns down a job that hasn't been collected.
+func (d *dispatcher) Decline(ctx context.Context, id, reason string) error {
+	n, err := number(id)
+	if err != nil {
+		return err
+	}
+	_, err = d.m.DeclineJob(ctx, d.b.CompanyID, n, reason)
+	return err
+}

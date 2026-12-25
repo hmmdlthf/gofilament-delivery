@@ -367,6 +367,8 @@ type Statement struct {
 	CreatedAt          time.Time
 	SettledAt          *time.Time
 	Reference          string
+	// Link is whose it is (filled by StatementsOf, without prices).
+	Link Link
 }
 
 // Due is what the company pays the shop.
@@ -413,11 +415,13 @@ func (m *Manager) Settle(ctx context.Context, shopID string, id int64, reference
 	return err
 }
 
-// Statements of a link, newest first. companyID or shopID says who asks.
-func (m *Manager) Statements(ctx context.Context, linkID, companyID int64, shopID string) ([]Statement, error) {
-	rows, err := m.db.QueryContext(ctx, `SELECT s.id, s.link_id, s.jobs, s.collected, s.charges, s.created_at, s.settled_at, s.reference
-		FROM delivery_statements s JOIN delivery_links l ON l.id = s.link_id
-		WHERE s.link_id = $1 AND (l.company_id = $2 OR l.shop_id = $3) ORDER BY s.id DESC`, linkID, companyID, shopID)
+// StatementsOf lists a company's or a shop's statements, newest first; the
+// other one is empty.
+func (m *Manager) StatementsOf(ctx context.Context, companyID int64, shopID string) ([]Statement, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT s.id, s.link_id, s.jobs, s.collected, s.charges, s.created_at, s.settled_at, s.reference,
+		l.company_id, c.name, l.status, l.shop_id, l.shop_name, l.currency
+		FROM delivery_statements s JOIN delivery_links l ON l.id = s.link_id JOIN delivery_companies c ON c.id = l.company_id
+		WHERE l.company_id = $1 OR l.shop_id = $2 ORDER BY s.id DESC`, companyID, shopID)
 	if err != nil {
 		return nil, err
 	}
@@ -426,9 +430,11 @@ func (m *Manager) Statements(ctx context.Context, linkID, companyID int64, shopI
 	for rows.Next() {
 		var s Statement
 		var paid sql.NullTime
-		if err := rows.Scan(&s.ID, &s.LinkID, &s.Jobs, &s.Collected, &s.Charges, &s.CreatedAt, &paid, &s.Reference); err != nil {
+		if err := rows.Scan(&s.ID, &s.LinkID, &s.Jobs, &s.Collected, &s.Charges, &s.CreatedAt, &paid, &s.Reference,
+			&s.Link.CompanyID, &s.Link.CompanyName, &s.Link.Status, &s.Link.Shop.ID, &s.Link.Shop.Name, &s.Link.Shop.Currency); err != nil {
 			return nil, err
 		}
+		s.Link.ID = s.LinkID
 		if paid.Valid {
 			s.SettledAt = &paid.Time
 		}

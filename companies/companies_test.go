@@ -294,12 +294,12 @@ func TestJobFromOfferToStatement(t *testing.T) {
 	}
 	_, err = m.MakeStatement(ctx, "a", l.ID)
 	refused(t, err, "nothing to settle")
-	if list, _ := m.Statements(ctx, l.ID, other.ID, "b"); len(list) != 0 {
+	if list, _ := m.StatementsOf(ctx, other.ID, "b"); len(list) != 0 {
 		t.Fatal("someone else's statement")
 	}
 	must(t, m.Settle(ctx, "a", s.ID, "BOC 12"))
 	refused(t, m.Settle(ctx, "a", s.ID, "again"), "already settled")
-	list, err := m.Statements(ctx, l.ID, c.ID, "")
+	list, err := m.StatementsOf(ctx, c.ID, "")
 	must(t, err)
 	if len(list) != 1 || list[0].SettledAt == nil || list[0].Reference != "BOC 12" {
 		t.Fatalf("the refused empty statement was kept, or this one is wrong: %+v", list)
