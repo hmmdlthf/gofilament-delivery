@@ -341,9 +341,15 @@ void main() {
   });
 
   testWidgets('a shop says when a company collected an order', (tester) async {
-    final fake = FakeDelivery(
-        [job('1', 'offered'), job('2', 'assigned')], {'may_hand_over': true});
+    final fake = FakeDelivery([
+      {...job('1', 'offered'), 'answer_by': '2027-01-02T10:05:00'},
+      job('2', 'assigned'),
+    ], {
+      'may_hand_over': true
+    });
     await show(tester, DispatchBoard(api: fake.api()), const Size(1400, 900));
+    expect(find.text('Answer by ${clock(DateTime(2027, 1, 2, 10, 5))}'),
+        findsOneWidget);
     expect(find.text('To be collected (2)'), findsOneWidget);
     // it can't leave before the company accepts it
     await tester.tap(find.byKey(const Key('board-menu-1')));

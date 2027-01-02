@@ -229,6 +229,61 @@ func TestNetwork(t *testing.T) {
 	refused(t, err, "No delivery company")
 }
 
+// The platform's fee counts for what the network brought a company and was
+// delivered, at what it was when the job was offered.
+func TestNetworkFees(t *testing.T) {
+	m, _ := setup(t, Options{})
+	ctx := context.Background()
+	c, d := networked(t, m, "swift", shopLat, 30000)
+	for price, want := range map[int64]int64{30000: 3500, 1000: 1000, 0: 0} {
+		if got := (NetworkFee{Amount: 2000, Percent: 5}).Of(price); got != want {
+			t.Errorf("fee of %d: %d", price, got)
+		}
+	}
+	refused(t, m.SetNetworkFee(ctx, NetworkFee{Currency: "LKR", Percent: 101}), "percentage")
+	must(t, m.SetNetworkFee(ctx, NetworkFee{Currency: "lkr", Amount: 2000, Percent: 5}))
+	s := Search{Shop: Shop{ID: "s1", Name: "Corner", Currency: "LKR"}, Latitude: shopLat, Longitude: shopLng}
+	deliver := func(ref string, before func()) {
+		t.Helper()
+		r, err := m.SendNearby(ctx, s, Offer{Ref: ref, Job: delivery.Job{Number: ref}}, time.Time{}, 0, nil)
+		must(t, err)
+		before()
+		_, err = m.Assign(ctx, c.ID, mustNumber(t, r.ID), d.ID)
+		must(t, err)
+		if owed, _ := m.FeesOwed(ctx, c.ID); ref == "1" && len(owed) != 0 {
+			t.Fatal("owed before it was delivered")
+		}
+		_, err = m.HandOver(ctx, "s1", ref, 0)
+		must(t, err)
+		_, err = m.DeliverJob(ctx, c.ID, d.ID, mustNumber(t, r.ID), delivery.Proof{})
+		must(t, err)
+	}
+	// a new fee isn't for jobs already offered
+	deliver("1", func() { must(t, m.SetNetworkFee(ctx, NetworkFee{Currency: "LKR", Amount: 1000})) })
+	owed, err := m.FeesOwed(ctx, 0)
+	must(t, err)
+	if len(owed) != 1 || owed[0].Amount != 3500 || owed[0].Jobs != 1 || owed[0].Company != "swift" {
+		t.Fatalf("%+v", owed)
+	}
+	deliver("2", func() {})
+	refused(t, m.FeesPaid(ctx, owed[0]), "changed since")
+	owed, _ = m.FeesOwed(ctx, c.ID)
+	if len(owed) != 1 || owed[0].Amount != 4500 || owed[0].Jobs != 2 {
+		t.Fatalf("%+v", owed)
+	}
+	must(t, m.FeesPaid(ctx, owed[0]))
+	refused(t, m.FeesPaid(ctx, owed[0]), "changed since")
+	// once the two have an agreement there is no fee
+	_, err = m.Invite(ctx, s.Shop, c.Email, Prices{"": 20000})
+	must(t, err)
+	links, _ := m.ShopLinks(ctx, "s1")
+	must(t, m.Accept(ctx, c.ID, links[0].ID))
+	deliver("3", func() {})
+	if owed, _ = m.FeesOwed(ctx, 0); len(owed) != 0 {
+		t.Fatalf("%+v", owed)
+	}
+}
+
 func mustNumber(t *testing.T, id string) int64 {
 	t.Helper()
 	n, err := number(id)

@@ -126,7 +126,8 @@ func start(t *testing.T, couriers ...courier.Courier) web {
 		return &filament.PanelUser{ID: token, Login: token}, nil
 	})
 	ops := func(ctx *filament.Context) bool { return ctx.User() != nil && id(ctx) == "ops" }
-	platform.Resources(PlatformScreen(m, "", ops), Couriers(m, CourierOptions{May: ops, SiteURL: "https://pos.test"}), CourierBalances(m, "", ops))
+	platform.Resources(PlatformScreen(m, "", ops), Couriers(m, CourierOptions{May: ops, SiteURL: "https://pos.test"}), CourierBalances(m, "", ops),
+		NetworkFees(m, "", ops, []string{"LKR", "SAR"}))
 	for _, p := range []*filament.Panel{co, shop, platform} {
 		if err := p.Register(app); err != nil {
 			t.Fatal(err)
@@ -315,6 +316,11 @@ func TestNearbyScreen(t *testing.T) {
 		t.Fatal(out)
 	}
 
+	const fees = "/platform/api/resources/delivery-network-fees"
+	w.no("POST", fees+"/actions/fee", "ops", map[string]any{"currency": "LKR", "percent": "many"}, "percentage")
+	w.no("POST", fees+"/actions/fee", boss, map[string]any{"currency": "LKR", "percent": "5"}, "")
+	w.ok("POST", fees+"/actions/fee", "ops", map[string]any{"currency": "LKR", "amount": "10", "percent": "2"})
+
 	ctx := context.Background()
 	r, err := w.m.SendNearby(ctx, companies.Search{Shop: companies.Shop{ID: "a", Name: "Shop a", Currency: "LKR"}, Latitude: 7.28, Longitude: 80.63},
 		companies.Offer{Ref: "1", Job: delivery.Job{Number: "1", Address: "3 Hill Road, Peradeniya"}}, time.Time{}, time.Minute, nil)
@@ -325,6 +331,25 @@ func TestNearbyScreen(t *testing.T) {
 		t.Fatal(out)
 	}
 	if out := w.ok("GET", "/shop/api/resources/delivery-companies", "a", nil); !strings.Contains(out, "Nearby") || !strings.Contains(out, "Swift") {
+		t.Fatal(out)
+	}
+	if _, err := w.m.HandOver(ctx, "a", "1", 0); err == nil {
+		t.Fatal("left before it was accepted")
+	}
+	if _, err := w.m.Assign(ctx, r.CompanyID, 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.m.HandOver(ctx, "a", "1", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.m.DeliverJob(ctx, r.CompanyID, 2, 1, delivery.Proof{}); err != nil {
+		t.Fatal(err)
+	}
+	if out := w.ok("GET", fees, "ops", nil); !strings.Contains(out, "15.01") || !strings.Contains(out, "Swift") { // 10 and 2% of 250.50
+		t.Fatal(out)
+	}
+	w.ok("POST", fees+"/"+strconv.FormatInt(r.CompanyID, 10)+"-LKR/actions/paid", "ops", map[string]any{})
+	if out := w.ok("GET", fees, "ops", nil); strings.Contains(out, "Swift") {
 		t.Fatal(out)
 	}
 	w.no("POST", near+"/1/actions/remove", kamal, map[string]any{}, "")

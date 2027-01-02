@@ -214,6 +214,8 @@ type Near struct {
 
 	prices []byte
 	link   int64
+	// network is that the two have no agreement
+	network bool
 }
 
 // Nearby finds the companies that can take a job now, the nearest first and
@@ -251,10 +253,9 @@ func (m *Manager) Nearby(ctx context.Context, s Search, ref string, searchAt tim
 	for rows.Next() {
 		var n Near
 		var lat, lng, radius float64
-		var network bool
 		var agreed []byte
 		var held int64
-		if err := rows.Scan(&n.CompanyID, &n.Company, &n.prices, &lat, &lng, &radius, &n.link, &network, &agreed, &held); err != nil {
+		if err := rows.Scan(&n.CompanyID, &n.Company, &n.prices, &lat, &lng, &radius, &n.link, &n.network, &agreed, &held); err != nil {
 			return nil, err
 		}
 		if n.KM = Distance(s.Latitude, s.Longitude, lat, lng); n.KM > radius {
@@ -262,7 +263,7 @@ func (m *Manager) Nearby(ctx context.Context, s Search, ref string, searchAt tim
 			continue
 		}
 		use := n.prices
-		if !network {
+		if !n.network {
 			use = agreed
 		}
 		var p Prices
@@ -270,7 +271,7 @@ func (m *Manager) Nearby(ctx context.Context, s Search, ref string, searchAt tim
 			return nil, err
 		}
 		fee, ok := p.For(s.Area)
-		if network {
+		if n.network {
 			fee, ok = p.ForAddress(s.Area, s.Address)
 		}
 		switch {
@@ -280,7 +281,7 @@ func (m *Manager) Nearby(ctx context.Context, s Search, ref string, searchAt tim
 		case s.MaxFee > 0 && fee > s.MaxFee:
 			price = true
 			continue
-		case network && s.Collect > 0 && held+s.Collect > s.MaxCash:
+		case n.network && s.Collect > 0 && held+s.Collect > s.MaxCash:
 			cash = true
 			continue
 		}
@@ -345,7 +346,14 @@ func (m *Manager) SendNearby(ctx context.Context, s Search, in Offer, searchAt t
 			return nil, err
 		}
 	}
-	in.LinkID, in.fee, in.search, in.answer = n.link, &n.Fee, &searchAt, nil
+	in.LinkID, in.fee, in.search, in.answer, in.platform = n.link, &n.Fee, &searchAt, nil, 0
+	if n.network {
+		f, err := m.NetworkFee(ctx, s.Shop.Currency)
+		if err != nil {
+			return nil, err
+		}
+		in.platform = f.Of(n.Fee)
+	}
 	if wait > 0 {
 		until := m.o.Now().Add(wait).Truncate(time.Microsecond)
 		in.answer = &until

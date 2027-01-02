@@ -47,6 +47,7 @@ r, err = m.SendNearby(ctx, search, offer, *declined.SearchAt, 5*time.Minute, nil
 - Only approved companies with a driver on duty, the shop's currency and a price for the address are asked. Among those about as near (2 km), the cheaper one goes first.
 - Prices a shop agreed with a company stay as they are. A company either side stopped working with isn't asked.
 - `MaxCash` is how much of the shop's money a company it has no agreement with may hold; 0 means only orders that are already paid.
+- The platform can take a fee of these deliveries: `companypanel.NetworkFees` is its screen for the fee, who owes it and who paid. Companies see it on their dashboard.
 - A company sees the address and the price before it answers, and the customer's name and number after it accepted.
 
 ## Outside couriers

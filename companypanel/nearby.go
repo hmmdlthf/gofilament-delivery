@@ -88,7 +88,7 @@ func nearby(m *companies.Manager, currencies []string) *filament.BaseResource[*B
 			tables.Action[*BaseRow]("prices").Label("Prices and on or off").Icon("heroicon-currency-dollar").
 				VisibleUsing(func(ctx context.Context, _ *BaseRow) bool { return isManager(filament.FromContext(ctx)) }).
 				Authorize(func(ctx context.Context, _ *BaseRow) bool { return isManager(filament.FromContext(ctx)) }).
-				ModalDescription("Orders of shops near you are offered to you at these prices. You still accept or decline each order. Shops you agreed prices with keep those.").
+				ModalDescription("Orders of shops near you are offered to you at these prices. You still accept or decline each order. Your dashboard shows the platform's fee for these orders. Shops you agreed prices with keep those.").
 				Form(func(f *forms.Form) *forms.Form {
 					return f.Schema(
 						forms.Toggle("on").Label("Take orders from shops nearby").DefaultUsing(now(func(n *companies.Network) any { return n.On })),

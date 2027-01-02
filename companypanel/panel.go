@@ -246,9 +246,14 @@ func stats(m *companies.Manager) *widgets.StatsOverviewWidget {
 		if err != nil {
 			return nil
 		}
+		fees, why, err := feeStat(c, m, b.CompanyID)
+		if err != nil {
+			return nil
+		}
 		return []widgets.Stat{*near, *widgets.NewStat("Shops", strconv.Itoa(active)), *waiting,
 			*widgets.NewStat("Collected for shops", moneyList(owed)).Description("Not on a statement yet"),
-			*widgets.NewStat("Your charges", moneyList(charges)).Description("For the same deliveries")}
+			*widgets.NewStat("Your charges", moneyList(charges)).Description("For the same deliveries"),
+			*widgets.NewStat("Platform fees to pay", fees).Description(why)}
 	}).Span(3).Key("delivery-company-stats")
 }
 

@@ -31,9 +31,10 @@ type Offer struct {
 	// Parcel is what an outside courier also needs.
 	Parcel Parcel
 
-	// of the network (SendNearby): its price, when the search began and
+	// of the network (SendNearby): its price, the platform's part of it, when the search began and
 	// until when the company may answer
 	fee            *int64
+	platform       int64
 	search, answer *time.Time
 }
 
@@ -100,9 +101,9 @@ func (m *Manager) Offer(ctx context.Context, shopID string, in Offer) (*Record, 
 		if err != nil {
 			return err
 		}
-		err = tx.QueryRowContext(ctx, `INSERT INTO delivery_jobs (link_id, company_id, shop_id, ref, status, collect, fee, proof, due_at, body, created_at, search_at, answer_by, change, seen)
-			SELECT $1::bigint, $2::bigint, $3::text, $4::text, 'offered', $5::bigint, $6::bigint, $7::text, $8::timestamptz, $9::jsonb, $10::timestamptz, $11::timestamptz, $12::timestamptz, n, n FROM (SELECT nextval('delivery_jobs_seq') AS n) s
-			ON CONFLICT DO NOTHING RETURNING id`, in.LinkID, company, shopID, in.Ref, b.Collect, fee, string(b.Proof), b.Due, string(body), m.o.Now(), in.search, in.answer).Scan(&id)
+		err = tx.QueryRowContext(ctx, `INSERT INTO delivery_jobs (link_id, company_id, shop_id, ref, status, collect, fee, proof, due_at, body, created_at, search_at, answer_by, platform_fee, change, seen)
+			SELECT $1::bigint, $2::bigint, $3::text, $4::text, 'offered', $5::bigint, $6::bigint, $7::text, $8::timestamptz, $9::jsonb, $10::timestamptz, $11::timestamptz, $12::timestamptz, $13::bigint, n, n FROM (SELECT nextval('delivery_jobs_seq') AS n) s
+			ON CONFLICT DO NOTHING RETURNING id`, in.LinkID, company, shopID, in.Ref, b.Collect, fee, string(b.Proof), b.Due, string(body), m.o.Now(), in.search, in.answer, in.platform).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return delivery.Error("A delivery company already has this order.")
 		}

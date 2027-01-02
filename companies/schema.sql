@@ -131,3 +131,15 @@ ALTER TABLE delivery_links ADD COLUMN IF NOT EXISTS network BOOLEAN NOT NULL DEF
 ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS search_at TIMESTAMPTZ;
 ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS answer_by TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS delivery_jobs_answer_idx ON delivery_jobs (answer_by) WHERE status = 'offered' AND answer_by IS NOT NULL;
+-- what the platform takes of a delivery the network brought a company:
+-- amount and a percentage of the company's price, by currency. A job keeps
+-- the fee it was offered with; platform_paid_at is when the company paid it
+CREATE TABLE IF NOT EXISTS delivery_network_fees (
+    currency TEXT PRIMARY KEY,
+    amount BIGINT NOT NULL CHECK (amount >= 0),
+    percent DOUBLE PRECISION NOT NULL CHECK (percent BETWEEN 0 AND 100)
+);
+ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS platform_fee BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS platform_paid_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS delivery_jobs_platform_fee_idx ON delivery_jobs (company_id)
+    WHERE status = 'delivered' AND platform_fee > 0 AND platform_paid_at IS NULL;
