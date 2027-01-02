@@ -78,6 +78,7 @@ class DeliveryJob {
   bool get open =>
       status == 'out' || status == 'assigned' || status == 'offered';
   String get money => formatMoney(collect / 100, currency);
+  String get payMoney => formatMoney(pay / 100, currency);
 }
 
 /// Who a delivery can go out with: a driver, a delivery company or an

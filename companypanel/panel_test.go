@@ -327,7 +327,7 @@ func TestNearbyScreen(t *testing.T) {
 	if err != nil || r.Fee != 25050 {
 		t.Fatal(err, r)
 	}
-	if out := w.ok("GET", "/delivery/api/delivery/board", boss, nil); !strings.Contains(out, "answer_by") {
+	if out := w.ok("GET", "/delivery/api/delivery/board", boss, nil); !strings.Contains(out, "answer_by") || !strings.Contains(out, `"pay":25050`) {
 		t.Fatal(out)
 	}
 	if out := w.ok("GET", "/shop/api/resources/delivery-companies", "a", nil); !strings.Contains(out, "Nearby") || !strings.Contains(out, "Swift") {

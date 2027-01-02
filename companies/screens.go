@@ -120,6 +120,7 @@ func (d *dispatcher) Board(ctx context.Context, _ string) (*delivery.Board, erro
 		return nil, err
 	}
 	for i, r := range list {
+		list[i].Pay = r.Fee
 		// who the customer is, is not for every company that is asked
 		if r.SearchAt != nil && r.Status == delivery.Offered {
 			list[i].Customer, list[i].Phone = "", ""

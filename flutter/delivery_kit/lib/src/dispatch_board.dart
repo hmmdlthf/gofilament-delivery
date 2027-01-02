@@ -610,19 +610,22 @@ class _DispatchBoardState extends State<DispatchBoard> {
                   j.shop,
                   style: TextStyle(color: theme.colorScheme.primary),
                 ),
-              if (lane.id == 'waiting' && j.status == 'offered')
+              if (j.status == 'offered' &&
+                  (lane.id == 'waiting' || j.answerBy != null))
                 Text(
                   j.answerBy == null
                       ? tr('Not answered yet')
                       : tr('Answer by {time}', {'time': clock(j.answerBy!)}),
                   style: muted,
                 ),
-              Text(j.customer),
+              if (j.customer.isNotEmpty) Text(j.customer),
               if (j.address.isNotEmpty)
                 Text(
                   j.area.isEmpty ? j.address : '${j.address} · ${j.area}',
                   style: muted,
                 ),
+              if (j.status == 'offered' && j.pay > 0)
+                Text(tr('Delivery charge {amount}', {'amount': j.payMoney})),
               if (j.carrier != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
