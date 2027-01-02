@@ -106,3 +106,28 @@ ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS number TEXT NOT NULL DEFAULT 
 ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS progress TEXT NOT NULL DEFAULT '';
 ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS checked_at TIMESTAMPTZ;
 CREATE UNIQUE INDEX IF NOT EXISTS delivery_jobs_number_idx ON delivery_jobs (company_id, number) WHERE number <> '';
+
+-- the network: companies shops find by themselves. network is that it takes
+-- jobs from shops nearby, at network_prices ({"": default, "area": price})
+-- in currency; a base is where its drivers wait and how far they go to
+-- collect
+ALTER TABLE delivery_companies ADD COLUMN IF NOT EXISTS network BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE delivery_companies ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT '';
+ALTER TABLE delivery_companies ADD COLUMN IF NOT EXISTS network_prices JSONB NOT NULL DEFAULT '{}';
+CREATE TABLE IF NOT EXISTS delivery_bases (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES delivery_companies (id),
+    name TEXT NOT NULL,
+    latitude DOUBLE PRECISION NOT NULL CHECK (latitude BETWEEN -90 AND 90),
+    longitude DOUBLE PRECISION NOT NULL CHECK (longitude BETWEEN -180 AND 180),
+    radius_km DOUBLE PRECISION NOT NULL CHECK (radius_km > 0),
+    created_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS delivery_bases_company_idx ON delivery_bases (company_id);
+-- a link the network made, not an agreement
+ALTER TABLE delivery_links ADD COLUMN IF NOT EXISTS network BOOLEAN NOT NULL DEFAULT FALSE;
+-- a job sent through the network: when the search for a company began, and
+-- until when this one may answer
+ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS search_at TIMESTAMPTZ;
+ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS answer_by TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS delivery_jobs_answer_idx ON delivery_jobs (answer_by) WHERE status = 'offered' AND answer_by IS NOT NULL;

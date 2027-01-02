@@ -285,3 +285,48 @@ func TestCourierScreens(t *testing.T) {
 	}
 	w.ok("POST", mine+"/koombiyo-1/actions/disconnect", "a", map[string]any{})
 }
+
+// A company opens itself to shops nearby, and a driver can't.
+func TestNearbyScreen(t *testing.T) {
+	w := start(t)
+	w.ok("POST", "/delivery/api/register", "", map[string]string{"name": "Swift", "email": "boss@swift.test", "password": "manager-pass", "password_confirmation": "manager-pass"})
+	boss := w.login("boss@swift.test", "manager-pass")
+	w.ok("POST", "/platform/api/resources/delivery-companies/1/actions/approve", "ops", map[string]any{})
+	const near = "/delivery/api/resources/delivery-nearby"
+	w.ok("POST", "/delivery/api/resources/delivery-drivers", boss, map[string]any{"name": "Kamal", "login": "kamal", "password": "driver-pass", "role": "driver"})
+	kamal := w.login("kamal", "driver-pass")
+
+	w.no("POST", near, boss, map[string]any{"name": "Kandy", "place": "Kandy", "radius": "5"}, "latitude and longitude")
+	w.no("POST", near, boss, map[string]any{"name": "Kandy", "place": "7.29, 80.63", "radius": "900"}, "200 km")
+	w.no("POST", near, kamal, map[string]any{"name": "Kandy", "place": "7.29, 80.63", "radius": "5"}, "")
+	w.ok("POST", near, boss, map[string]any{"name": "Kandy", "place": "7.29, 80.63", "radius": "5"})
+	if out := w.ok("GET", near, boss, nil); !strings.Contains(out, "5 km") {
+		t.Fatal(out)
+	}
+	const set = near + "/actions/prices"
+	w.no("POST", set, boss, map[string]any{"on": true, "currency": "LKR"}, "at least one price")
+	w.no("POST", set, kamal, map[string]any{"on": true, "currency": "LKR", "default_price": "300"}, "")
+	w.ok("POST", set, boss, map[string]any{"on": true, "currency": "LKR", "default_price": "300", "areas": map[string]any{"Peradeniya": "250.50"}})
+	// the form opens with what was saved
+	if out := w.ok("GET", set+"/form", boss, nil); !strings.Contains(out, "300.00") || !strings.Contains(out, "250.50") || !strings.Contains(out, "LKR") {
+		t.Fatal(out)
+	}
+	if out := w.ok("GET", "/platform/api/resources/delivery-companies", "ops", nil); !strings.Contains(out, `"nearby":"Yes"`) {
+		t.Fatal(out)
+	}
+
+	ctx := context.Background()
+	r, err := w.m.SendNearby(ctx, companies.Search{Shop: companies.Shop{ID: "a", Name: "Shop a", Currency: "LKR"}, Latitude: 7.28, Longitude: 80.63},
+		companies.Offer{Ref: "1", Job: delivery.Job{Number: "1", Address: "3 Hill Road, Peradeniya"}}, time.Time{}, time.Minute, nil)
+	if err != nil || r.Fee != 25050 {
+		t.Fatal(err, r)
+	}
+	if out := w.ok("GET", "/delivery/api/delivery/board", boss, nil); !strings.Contains(out, "answer_by") {
+		t.Fatal(out)
+	}
+	if out := w.ok("GET", "/shop/api/resources/delivery-companies", "a", nil); !strings.Contains(out, "Nearby") || !strings.Contains(out, "Swift") {
+		t.Fatal(out)
+	}
+	w.no("POST", near+"/1/actions/remove", kamal, map[string]any{}, "")
+	w.ok("POST", near+"/1/actions/remove", boss, map[string]any{})
+}

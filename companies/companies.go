@@ -61,6 +61,10 @@ type Company struct {
 	ID                         int64
 	Name, Email, Phone, Status string
 	CreatedAt                  time.Time
+	// Network is that it takes jobs from shops nearby (SetNetwork).
+	Network bool
+
+	courier string
 }
 
 // Member is someone who signs in for a company.
@@ -111,8 +115,11 @@ type Link struct {
 	// people), and Platform that the account is the platform's.
 	Courier  string
 	Platform bool
-	Shop     Shop
-	Prices   Prices
+	// Network is that the network brought them together: the company's
+	// prices apply, and there was nothing to agree.
+	Network bool
+	Shop    Shop
+	Prices  Prices
 	// Proposed are new prices the company hasn't agreed to yet (nil: none).
 	Proposed Prices
 	// Owed is the cash collected and not on a statement yet; Charges, the
@@ -131,6 +138,9 @@ type Options struct {
 	CheckCode func(ctx context.Context, shopID, ref, code string) error
 	// OnChange is called after a job changed on the company's side.
 	OnChange func(shopID string)
+	// OnCompany is called after a company signed up (Pending), was approved
+	// (Active) or suspended, such as to write to it. It must not take long.
+	OnCompany func(c Company)
 	// Couriers are the outside couriers shops can use (couriers.go), and
 	// Encrypter keeps their settings.
 	Couriers  []courier.Courier
@@ -212,7 +222,18 @@ func (m *Manager) Create(ctx context.Context, in NewCompany) (*Company, error) {
 	if err != nil {
 		return nil, err
 	}
+	m.told(ctx, c.ID)
 	return c, nil
+}
+
+// told passes a company that changed to OnCompany.
+func (m *Manager) told(ctx context.Context, id int64) {
+	if m.o.OnCompany == nil {
+		return
+	}
+	if c, err := m.Company(ctx, id); err == nil && c.courier == "" {
+		m.o.OnCompany(*c)
+	}
 }
 
 // SetStatus approves or suspends a company. A suspended one can't sign in or
@@ -221,7 +242,11 @@ func (m *Manager) SetStatus(ctx context.Context, id int64, status string) error 
 	if status != Active && status != Suspended {
 		return fmt.Errorf("companies: unknown status %q", status)
 	}
-	return m.one(ctx, `UPDATE delivery_companies SET status = $2 WHERE id = $1`, id, status)
+	err := m.one(ctx, `UPDATE delivery_companies SET status = $2 WHERE id = $1`, id, status)
+	if err == nil {
+		m.told(ctx, id)
+	}
+	return err
 }
 
 func (m *Manager) one(ctx context.Context, q string, args ...any) error {
@@ -237,7 +262,7 @@ func (m *Manager) one(ctx context.Context, q string, args ...any) error {
 
 // Companies lists companies, by name, without the couriers.
 func (m *Manager) Companies(ctx context.Context) ([]Company, error) {
-	rows, err := m.db.QueryContext(ctx, `SELECT id, name, email, phone, status, created_at FROM delivery_companies WHERE courier = '' ORDER BY lower(name), id`)
+	rows, err := m.db.QueryContext(ctx, `SELECT id, name, email, phone, status, created_at, network FROM delivery_companies WHERE courier = '' ORDER BY lower(name), id`)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +270,7 @@ func (m *Manager) Companies(ctx context.Context) ([]Company, error) {
 	out := []Company{}
 	for rows.Next() {
 		var c Company
-		if err := rows.Scan(&c.ID, &c.Name, &c.Email, &c.Phone, &c.Status, &c.CreatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Email, &c.Phone, &c.Status, &c.CreatedAt, &c.Network); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -401,8 +426,8 @@ func (m *Manager) SetName(ctx context.Context, id int64, name string) error {
 // Company returns a company.
 func (m *Manager) Company(ctx context.Context, id int64) (*Company, error) {
 	var c Company
-	err := m.db.QueryRowContext(ctx, `SELECT id, name, email, phone, status, created_at FROM delivery_companies WHERE id = $1`, id).
-		Scan(&c.ID, &c.Name, &c.Email, &c.Phone, &c.Status, &c.CreatedAt)
+	err := m.db.QueryRowContext(ctx, `SELECT id, name, email, phone, status, created_at, network, courier FROM delivery_companies WHERE id = $1`, id).
+		Scan(&c.ID, &c.Name, &c.Email, &c.Phone, &c.Status, &c.CreatedAt, &c.Network, &c.courier)
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -458,7 +483,10 @@ func (m *Manager) Invite(ctx context.Context, shop Shop, email string, p Prices)
 	}
 	b, _ := json.Marshal(p)
 	err = m.db.QueryRowContext(ctx, `INSERT INTO delivery_links (company_id, shop_id, shop_name, currency, prices, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING id`,
+		VALUES ($1, $2, $3, $4, $5, $6)
+		-- a company the network found: this asks it for an agreement
+		ON CONFLICT (company_id, shop_id) WHERE status <> 'ended' DO UPDATE SET proposed = EXCLUDED.prices
+		WHERE delivery_links.network AND delivery_links.proposed IS NULL RETURNING id`,
 		l.CompanyID, shop.ID, shop.Name, shop.Currency, string(b), m.o.Now()).Scan(&l.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, delivery.Error("You already work with this company, or asked it.")
@@ -468,7 +496,7 @@ func (m *Manager) Invite(ctx context.Context, shop Shop, email string, p Prices)
 
 // Accept agrees to a shop's invitation, or to its new prices.
 func (m *Manager) Accept(ctx context.Context, companyID, linkID int64) error {
-	return m.one(ctx, `UPDATE delivery_links SET prices = COALESCE(proposed, prices), proposed = NULL, status = 'active'
+	return m.one(ctx, `UPDATE delivery_links SET prices = COALESCE(proposed, prices), proposed = NULL, status = 'active', network = FALSE
 		WHERE id = $1 AND company_id = $2 AND (status = 'invited' OR status = 'active' AND proposed IS NOT NULL)`, linkID, companyID)
 }
 
@@ -520,7 +548,7 @@ func (m *Manager) CompanyLinks(ctx context.Context, companyID int64) ([]Link, er
 
 func (m *Manager) links(ctx context.Context, where string, arg any) ([]Link, error) {
 	rows, err := m.db.QueryContext(ctx, `SELECT * FROM (
-		SELECT l.id, l.company_id, c.name, c.courier, c.courier <> '' AND c.owner_shop = '' AS platform, l.status, l.shop_id, l.shop_name, l.currency, l.prices, l.proposed,
+		SELECT l.id, l.company_id, c.name, c.courier, c.courier <> '' AND c.owner_shop = '' AS platform, l.network, l.status, l.shop_id, l.shop_name, l.currency, l.prices, l.proposed,
 		       COALESCE(SUM(j.collect), 0) AS owed, COALESCE(SUM(j.fee), 0) AS charges
 		FROM delivery_links l JOIN delivery_companies c ON c.id = l.company_id
 		LEFT JOIN delivery_jobs j ON j.link_id = l.id AND j.status = 'delivered' AND j.statement_id IS NULL
@@ -534,7 +562,7 @@ func (m *Manager) links(ctx context.Context, where string, arg any) ([]Link, err
 	for rows.Next() {
 		var l Link
 		var p, prop []byte
-		if err := rows.Scan(&l.ID, &l.CompanyID, &l.CompanyName, &l.Courier, &l.Platform, &l.Status, &l.Shop.ID, &l.Shop.Name, &l.Shop.Currency, &p, &prop, &l.Owed, &l.Charges); err != nil {
+		if err := rows.Scan(&l.ID, &l.CompanyID, &l.CompanyName, &l.Courier, &l.Platform, &l.Network, &l.Status, &l.Shop.ID, &l.Shop.Name, &l.Shop.Currency, &p, &prop, &l.Owed, &l.Charges); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(p, &l.Prices); err != nil {

@@ -233,7 +233,7 @@ func statements(m *companies.Manager, slug string, shop func(*filament.Context) 
 		see = func(ctx *filament.Context) bool { _, err := shop(ctx); return err == nil }
 	}
 	res := listOnly(filament.NewResource[*StatementRow](slug).ModelName("Statement").PluralModelName("Delivery statements").
-		NavigationIcon("heroicon-document-text").NavigationSort(4)).CanCreate(never).CanViewAny(see)
+		NavigationIcon("heroicon-document-text").NavigationSort(5)).CanCreate(never).CanViewAny(see)
 	res.Table(func(t *tables.Table[*StatementRow]) *tables.Table[*StatementRow] {
 		t = t.Columns(
 			tables.TextColumn[*StatementRow]("number").Label("Statement").Weight("bold"),
@@ -298,8 +298,10 @@ type CompanyRow struct {
 	Email string `json:"email"`
 	Phone string `json:"phone"`
 	State string `json:"state"`
-	Since string `json:"since"`
-	c     companies.Company
+	// Nearby is that it takes orders from shops nearby.
+	Nearby string `json:"nearby"`
+	Since  string `json:"since"`
+	c      companies.Company
 }
 
 // PlatformScreen lists the companies, to approve and suspend them. may is
@@ -322,6 +324,7 @@ func PlatformScreen(m *companies.Manager, group string, may func(ctx *filament.C
 			tables.TextColumn[*CompanyRow]("email").Label("Email"),
 			tables.TextColumn[*CompanyRow]("phone").Label("Phone"),
 			tables.BadgeColumn[*CompanyRow]("state").Label("State").Colors(map[string]string{"Waiting": "warning", "Active": "success", "Suspended": "danger"}),
+			tables.TextColumn[*CompanyRow]("nearby").Label("Orders nearby"),
 			tables.TextColumn[*CompanyRow]("since").Label("Since"),
 		).Actions(
 			tables.Action[*CompanyRow]("approve").Label("Approve").Icon("heroicon-check").Color("success").
@@ -344,7 +347,8 @@ func PlatformScreen(m *companies.Manager, group string, may func(ctx *filament.C
 			out := make([]*CompanyRow, len(list))
 			for i, c := range list {
 				out[i] = &CompanyRow{ID: strconv.FormatInt(c.ID, 10), Name: c.Name, Email: c.Email, Phone: c.Phone, State: states[c.Status],
-					Since: c.CreatedAt.Format("2006-01-02"), c: c}
+					Nearby: map[bool]string{true: "Yes", false: "No"}[c.Network],
+					Since:  c.CreatedAt.Format("2006-01-02"), c: c}
 			}
 			return out, err
 		})

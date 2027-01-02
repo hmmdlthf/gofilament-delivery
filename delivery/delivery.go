@@ -95,6 +95,9 @@ type Job struct {
 	// what the courier last said about it.
 	Tracking string `json:"tracking,omitempty"`
 	Progress string `json:"progress,omitempty"`
+	// AnswerBy is until when an offer can be accepted; then it goes to
+	// someone else.
+	AnswerBy *time.Time `json:"answer_by,omitempty"`
 }
 
 // Carrier is who a job can go out with: a driver, or a delivery company.

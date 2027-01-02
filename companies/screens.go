@@ -119,6 +119,12 @@ func (d *dispatcher) Board(ctx context.Context, _ string) (*delivery.Board, erro
 	if err != nil {
 		return nil, err
 	}
+	for i, r := range list {
+		// who the customer is, is not for every company that is asked
+		if r.SearchAt != nil && r.Status == delivery.Offered {
+			list[i].Customer, list[i].Phone = "", ""
+		}
+	}
 	out := &delivery.Board{Jobs: jobs(list), MayAssign: true}
 	members, err := d.m.Members(ctx, d.b.CompanyID)
 	if err != nil {
