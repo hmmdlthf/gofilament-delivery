@@ -348,6 +348,32 @@ void main() {
     expect(fake.bodies.last['reason'], 'Too far');
   });
 
+  testWidgets("a driver and staff say when their own customer's job left",
+      (tester) async {
+    Map<String, dynamic> own() =>
+        {...job('1', 'assigned'), 'may_collect': true};
+    final fake = FakeDelivery([own(), job('2', 'assigned')]);
+    await show(tester, DriverScreen(api: fake.api()), const Size(400, 1600));
+    expect(find.byKey(const Key('driver-collected-1')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('driver-collected-1')));
+    await tester.pumpAndSettle();
+    expect(fake.calls, contains('POST /driver/jobs/1/collected'));
+
+    final board =
+        FakeDelivery([own(), job('2', 'assigned')], {'may_decline': true});
+    await show(tester, DispatchBoard(api: board.api()), const Size(1400, 900));
+    await tester.tap(find.byKey(const Key('board-menu-2')));
+    await tester.pumpAndSettle();
+    expect(find.text('It has left'), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('board-menu-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('It has left'));
+    await tester.pumpAndSettle();
+    expect(board.calls, contains('POST /board/jobs/1/collected'));
+  });
+
   testWidgets('a shop says when a company collected an order', (tester) async {
     final fake = FakeDelivery([
       {...job('1', 'offered'), 'answer_by': '2027-01-02T10:05:00'},

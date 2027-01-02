@@ -72,6 +72,9 @@ type Member struct {
 	ID, CompanyID            int64
 	Name, Login, Phone, Role string
 	Active, OnDuty           bool
+	// Pay and PayPercent are what a driver earns of each delivery (SetPay).
+	Pay        int64
+	PayPercent float64
 	// Version changes when the member must sign in again: put it in the
 	// token and compare.
 	Version int64
@@ -118,8 +121,10 @@ type Link struct {
 	// Network is that the network brought them together: the company's
 	// prices apply, and there was nothing to agree.
 	Network bool
-	Shop    Shop
-	Prices  Prices
+	// Own is that the shop is a customer of the company's own (own.go).
+	Own    bool
+	Shop   Shop
+	Prices Prices
 	// Proposed are new prices the company hasn't agreed to yet (nil: none).
 	Proposed Prices
 	// Owed is the cash collected and not on a statement yet; Charges, the
@@ -141,6 +146,9 @@ type Options struct {
 	// OnCompany is called after a company signed up (Pending), was approved
 	// (Active) or suspended, such as to write to it. It must not take long.
 	OnCompany func(c Company)
+	// Zone is where a currency is used, for busy hours and days (nil: the
+	// zone of Now).
+	Zone func(currency string) *time.Location
 	// Couriers are the outside couriers shops can use (couriers.go), and
 	// Encrypter keeps their settings.
 	Couriers  []courier.Courier
@@ -327,10 +335,10 @@ func password(p string) (string, error) {
 	return hash.Make(p)
 }
 
-const memberCols = `m.id, m.company_id, m.name, m.login, m.phone, m.role, m.active, m.on_duty, m.token_version`
+const memberCols = `m.id, m.company_id, m.name, m.login, m.phone, m.role, m.active, m.on_duty, m.token_version, m.pay, m.pay_percent`
 
 func (b *Member) scan(more ...any) []any {
-	return append([]any{&b.ID, &b.CompanyID, &b.Name, &b.Login, &b.Phone, &b.Role, &b.Active, &b.OnDuty, &b.Version}, more...)
+	return append([]any{&b.ID, &b.CompanyID, &b.Name, &b.Login, &b.Phone, &b.Role, &b.Active, &b.OnDuty, &b.Version, &b.Pay, &b.PayPercent}, more...)
 }
 
 // Members lists a company's people.
@@ -548,7 +556,7 @@ func (m *Manager) CompanyLinks(ctx context.Context, companyID int64) ([]Link, er
 
 func (m *Manager) links(ctx context.Context, where string, arg any) ([]Link, error) {
 	rows, err := m.db.QueryContext(ctx, `SELECT * FROM (
-		SELECT l.id, l.company_id, c.name, c.courier, c.courier <> '' AND c.owner_shop = '' AS platform, l.network, l.status, l.shop_id, l.shop_name, l.currency, l.prices, l.proposed,
+		SELECT l.id, l.company_id, c.name, c.courier, c.courier <> '' AND c.owner_shop = '' AS platform, l.network, l.own, l.status, l.shop_id, l.shop_name, l.currency, l.prices, l.proposed,
 		       COALESCE(SUM(j.collect), 0) AS owed, COALESCE(SUM(j.fee), 0) AS charges
 		FROM delivery_links l JOIN delivery_companies c ON c.id = l.company_id
 		LEFT JOIN delivery_jobs j ON j.link_id = l.id AND j.status = 'delivered' AND j.statement_id IS NULL
@@ -562,7 +570,7 @@ func (m *Manager) links(ctx context.Context, where string, arg any) ([]Link, err
 	for rows.Next() {
 		var l Link
 		var p, prop []byte
-		if err := rows.Scan(&l.ID, &l.CompanyID, &l.CompanyName, &l.Courier, &l.Platform, &l.Network, &l.Status, &l.Shop.ID, &l.Shop.Name, &l.Shop.Currency, &p, &prop, &l.Owed, &l.Charges); err != nil {
+		if err := rows.Scan(&l.ID, &l.CompanyID, &l.CompanyName, &l.Courier, &l.Platform, &l.Network, &l.Own, &l.Status, &l.Shop.ID, &l.Shop.Name, &l.Shop.Currency, &p, &prop, &l.Owed, &l.Charges); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(p, &l.Prices); err != nil {

@@ -50,6 +50,19 @@ r, err = m.SendNearby(ctx, search, offer, *declined.SearchAt, 5*time.Minute, nil
 - The platform can take a fee of these deliveries: `companypanel.NetworkFees` is its screen for the fee, who owes it and who paid. Companies see it on their dashboard.
 - A company sees the address and the price before it answers, and the customer's name and number after it accepted.
 
+### Customers of a company's own
+
+A company can also deliver for people who don't use your app: a shop with another till, an office. It adds them under Own customers with their prices (by area, by kilometre, more in busy hours) and types in their deliveries under Own deliveries, or gives them a page where they send deliveries themselves:
+
+```go
+companypanel.SendPages(app.Router, m, localeOfRequest) // exempt companypanel.SendPath from CSRF checks
+companypanel.Company(p, m, companypanel.CompanyOptions{SiteURL: "https://example.com", ...})
+```
+
+These go over the same board and driver screens. The driver says when one was collected, as no shop does. The company makes and settles the statements with these customers itself.
+
+Under Drivers & managers a manager sets what a driver earns of each delivery. Drivers' cash and pay shows what each one holds and earned until it is settled, and Profit what is left each month after the platform's fees and the drivers' pay.
+
 ## Outside couriers
 
 A courier such as Koombiyo has its own system: orders are booked over its API. The couriers themselves are in golaravel's [`pkg/courier`](https://github.com/hmmdlthf/golaravel/blob/master/docs/couriers.md); this plugin keeps the accounts and the parcels.

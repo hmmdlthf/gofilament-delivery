@@ -230,7 +230,7 @@ func (m *Manager) Nearby(ctx context.Context, s Search, ref string, searchAt tim
 	// A shop's own agreement keeps its prices. A company that was only
 	// invited, or that either side stopped working with, isn't asked.
 	rows, err := m.db.QueryContext(ctx, `
-		SELECT c.id, c.name, c.network_prices, b.latitude, b.longitude, b.radius_km,
+		SELECT c.id, c.name, c.network_prices, c.busy, c.busy_percent, b.latitude, b.longitude, b.radius_km,
 		       COALESCE(l.id, 0), COALESCE(l.network, TRUE), COALESCE(l.prices, '{}'),
 		       COALESCE((SELECT SUM(j.collect) FROM delivery_jobs j LEFT JOIN delivery_statements st ON st.id = j.statement_id
 		                 JOIN delivery_links jl ON jl.id = j.link_id
@@ -255,7 +255,8 @@ func (m *Manager) Nearby(ctx context.Context, s Search, ref string, searchAt tim
 		var lat, lng, radius float64
 		var agreed []byte
 		var held int64
-		if err := rows.Scan(&n.CompanyID, &n.Company, &n.prices, &lat, &lng, &radius, &n.link, &n.network, &agreed, &held); err != nil {
+		var busy Busy
+		if err := rows.Scan(&n.CompanyID, &n.Company, &n.prices, &busy.Hours, &busy.Percent, &lat, &lng, &radius, &n.link, &n.network, &agreed, &held); err != nil {
 			return nil, err
 		}
 		if n.KM = Distance(s.Latitude, s.Longitude, lat, lng); n.KM > radius {
@@ -273,6 +274,7 @@ func (m *Manager) Nearby(ctx context.Context, s Search, ref string, searchAt tim
 		fee, ok := p.For(s.Area)
 		if n.network {
 			fee, ok = p.ForAddress(s.Area, s.Address)
+			fee = busy.Of(fee, m.local(s.Shop.Currency))
 		}
 		switch {
 		case !ok:

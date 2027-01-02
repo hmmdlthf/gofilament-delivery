@@ -44,12 +44,12 @@ func (m *Manager) DriverApp(b *Member) delivery.Driver { return &driver{m, b} }
 
 func (d *driver) Me(ctx context.Context) (*delivery.Me, error) {
 	me := &delivery.Me{Name: d.b.Name}
-	// what a driver owes their company is the company's own matter, so only
-	// today's cash is shown
+	// the cash is what isn't settled with the company yet, the pay today's
 	err := d.m.db.QueryRowContext(ctx, `SELECT m.on_duty,
-		COALESCE((SELECT SUM(collect) FROM delivery_jobs WHERE driver_id = m.id AND status = 'delivered' AND done_at >= $2), 0),
+		COALESCE((SELECT SUM(collect) FROM delivery_jobs WHERE driver_id = m.id AND status = 'delivered' AND settlement_id IS NULL), 0),
+		COALESCE((SELECT SUM(driver_pay) FROM delivery_jobs WHERE driver_id = m.id AND status = 'delivered' AND done_at >= $2), 0),
 		COALESCE((SELECT MIN(l.currency) FROM delivery_links l WHERE l.company_id = m.company_id AND l.status = 'active'), '')
-		FROM delivery_company_members m WHERE m.id = $1`, d.b.ID, d.m.today()).Scan(&me.OnDuty, &me.ToHandIn, &me.Currency)
+		FROM delivery_company_members m WHERE m.id = $1`, d.b.ID, d.m.today()).Scan(&me.OnDuty, &me.ToHandIn, &me.Pay, &me.Currency)
 	return me, notFound(err)
 }
 
@@ -185,5 +185,25 @@ func (d *dispatcher) Decline(ctx context.Context, id, reason string) error {
 		return err
 	}
 	_, err = d.m.DeclineJob(ctx, d.b.CompanyID, n, reason)
+	return err
+}
+
+// Collect says a job of the company's own customer left with its driver.
+func (d *dispatcher) Collect(ctx context.Context, id string) error {
+	n, err := number(id)
+	if err != nil {
+		return err
+	}
+	_, err = d.m.CollectJob(ctx, d.b.CompanyID, 0, n)
+	return err
+}
+
+// Collect is the driver saying so.
+func (d *driver) Collect(ctx context.Context, id string) error {
+	n, err := number(id)
+	if err != nil {
+		return err
+	}
+	_, err = d.m.CollectJob(ctx, d.b.CompanyID, d.b.ID, n)
 	return err
 }

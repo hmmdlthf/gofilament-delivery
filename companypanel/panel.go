@@ -73,6 +73,10 @@ type CompanyOptions struct {
 	Registration bool
 	// Currencies a company can set its prices in. None: it types the code.
 	Currencies []string
+	// SiteURL is where the app is, for the addresses of the pages where a
+	// company's own customers send deliveries (SendPages). None: the panel
+	// doesn't offer them.
+	SiteURL string
 }
 
 // Company turns a panel into the delivery companies' own: a manager gets the
@@ -172,7 +176,8 @@ func Company(p *filament.Panel, m *companies.Manager, o CompanyOptions) {
 	p.Page(filament.FlutterPage("driver", "My deliveries").Icon("truck").
 		Visible(func(ctx *filament.Context) bool { b := member(ctx); return b != nil && b.Role == companies.RoleDriver }))
 	p.Page(filament.FlutterPage("dispatch", "Dispatch board").Icon("truck").Visible(isManager))
-	p.Resources(shops(m), nearby(m, o.Currencies), drivers(m), statements(m, "delivery-statements", nil, nil))
+	p.Resources(shops(m), nearby(m, o.Currencies), drivers(m), statements(m, "delivery-statements", nil, settleOwn(m)),
+		customers(m, o.Currencies, o.SiteURL), ownJobs(m), driversPay(m), profit(m))
 	p.Widgets(stats(m))
 }
 
@@ -226,13 +231,16 @@ func stats(m *companies.Manager) *widgets.StatsOverviewWidget {
 		if err != nil {
 			return nil
 		}
-		var asked, active int
+		var asked, active, own int
 		owed, charges := map[string]int64{}, map[string]int64{}
 		for _, l := range links {
 			if l.Status == companies.Invited || l.Proposed != nil {
 				asked++
 			}
-			if l.Status == companies.Linked {
+			switch {
+			case l.Own:
+				own++
+			case l.Status == companies.Linked:
 				active++
 			}
 			owed[l.Shop.Currency] += l.Owed
@@ -250,8 +258,8 @@ func stats(m *companies.Manager) *widgets.StatsOverviewWidget {
 		if err != nil {
 			return nil
 		}
-		return []widgets.Stat{*near, *widgets.NewStat("Shops", strconv.Itoa(active)), *waiting,
-			*widgets.NewStat("Collected for shops", moneyList(owed)).Description("Not on a statement yet"),
+		return []widgets.Stat{*near, *widgets.NewStat("Shops", strconv.Itoa(active)), *widgets.NewStat("Own customers", strconv.Itoa(own)), *waiting,
+			*widgets.NewStat("Collected for shops and customers", moneyList(owed)).Description("Not on a statement yet"),
 			*widgets.NewStat("Your charges", moneyList(charges)).Description("For the same deliveries"),
 			*widgets.NewStat("Platform fees to pay", fees).Description(why)}
 	}).Span(3).Key("delivery-company-stats")
@@ -422,6 +430,7 @@ func shops(m *companies.Manager) *filament.BaseResource[*LinkRow] {
 			return nil, err
 		}
 		list, err := m.CompanyLinks(ctx.GoContext(), b.CompanyID)
+		list = slices.DeleteFunc(list, func(l companies.Link) bool { return l.Own })
 		out := make([]*LinkRow, len(list))
 		for i, l := range list {
 			out[i] = linkRow(l, l.Shop.Name)
@@ -439,7 +448,9 @@ type MemberRow struct {
 	Phone string `json:"phone"`
 	Role  string `json:"role"`
 	State string `json:"state"`
-	b     companies.Member
+	// Pay is what a driver earns of each delivery.
+	Pay string `json:"pay"`
+	b   companies.Member
 }
 
 func text(v any) string {
@@ -467,8 +478,10 @@ func drivers(m *companies.Manager) *filament.BaseResource[*MemberRow] {
 			tables.TextColumn[*MemberRow]("login").Label("Signs in with"),
 			tables.TextColumn[*MemberRow]("phone").Label("Phone"),
 			tables.TextColumn[*MemberRow]("role").Label("Role"),
+			tables.TextColumn[*MemberRow]("pay").Label("Earns per delivery"),
 			tables.BadgeColumn[*MemberRow]("state").Label("State").Colors(map[string]string{"On duty": "success", "Off duty": "gray", "Active": "success", "Switched off": "danger"}),
 		).Actions(
+			payAction(m),
 			tables.Action[*MemberRow]("password").Label("New password").Icon("heroicon-key").
 				Form(func(f *forms.Form) *forms.Form {
 					return f.Schema(forms.TextInput("password").Label("New password").Password().Required().HelperText("At least 8 characters. They are signed out everywhere."))
@@ -524,7 +537,7 @@ func drivers(m *companies.Manager) *filament.BaseResource[*MemberRow] {
 			for i, d := range list {
 				r := &MemberRow{ID: strconv.FormatInt(d.ID, 10), Name: d.Name, Login: d.Login, Phone: d.Phone, Role: "Manager", State: "Active", b: d}
 				if d.Role == companies.RoleDriver {
-					r.Role, r.State = "Driver", "On duty"
+					r.Role, r.State, r.Pay = "Driver", "On duty", payText(d.Pay, d.PayPercent)
 					if !d.OnDuty {
 						r.State = "Off duty"
 					}

@@ -95,6 +95,9 @@ type Job struct {
 	// what the courier last said about it.
 	Tracking string `json:"tracking,omitempty"`
 	Progress string `json:"progress,omitempty"`
+	// MayCollect is that the driver or staff say when it was collected
+	// (Collector), as no shop does.
+	MayCollect bool `json:"may_collect,omitempty"`
 	// AnswerBy is until when an offer can be accepted; then it goes to
 	// someone else.
 	AnswerBy *time.Time `json:"answer_by,omitempty"`
@@ -237,6 +240,12 @@ type Decliner interface {
 type HandsOver interface {
 	HandOver(ctx context.Context, id string) error
 	TakeBack(ctx context.Context, id string) error
+}
+
+// Collector is a Driver or a Dispatcher that hears when a job with
+// MayCollect was collected.
+type Collector interface {
+	Collect(ctx context.Context, id string) error
 }
 
 // Suggestion is what a job would be sent with, for staff to check. Place is

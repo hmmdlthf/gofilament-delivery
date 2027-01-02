@@ -85,6 +85,7 @@ func nearby(m *companies.Manager, currencies []string) *filament.BaseResource[*B
 					return m.RemoveBase(ctx, b.CompanyID, r.b.ID)
 				}).SuccessMessage("Removed"),
 		).HeaderActions(
+			busyAction[*BaseRow](m),
 			tables.Action[*BaseRow]("prices").Label("Prices and on or off").Icon("heroicon-currency-dollar").
 				VisibleUsing(func(ctx context.Context, _ *BaseRow) bool { return isManager(filament.FromContext(ctx)) }).
 				Authorize(func(ctx context.Context, _ *BaseRow) bool { return isManager(filament.FromContext(ctx)) }).
