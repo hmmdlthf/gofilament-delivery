@@ -201,6 +201,7 @@ func customers(m *companies.Manager, currencies []string, site string) *filament
 			tables.TextColumn[*CustomerRow]("due").Label("You owe them"),
 		}
 		acts := []*tables.TableAction[*CustomerRow]{
+			tables.EditAction[*CustomerRow](),
 			tables.Action[*CustomerRow]("statement").Label("Make a statement").Icon("heroicon-document-text").
 				Visible(func(r *CustomerRow) bool { return r.c.Owed != 0 || r.c.Charges != 0 }).RequiresConfirmation().
 				ModalDescription("Puts every delivery that isn't on a statement yet on a new one: the money collected, less your charges.").
@@ -210,7 +211,7 @@ func customers(m *companies.Manager, currencies []string, site string) *filament
 				})).SuccessMessage("Statement made"),
 		}
 		if site != "" {
-			cols = append(cols, tables.TextColumn[*CustomerRow]("page").Label("Their page"))
+			cols = append(cols, tables.TextColumn[*CustomerRow]("page").Label("Their page").Copyable())
 			page := func(on bool) func(context.Context, *CustomerRow, map[string]any) error {
 				return managed(func(ctx context.Context, company int64, r *CustomerRow, _ map[string]any) error {
 					_, err := m.SetPage(ctx, company, r.c.ID, on)
@@ -219,13 +220,14 @@ func customers(m *companies.Manager, currencies []string, site string) *filament
 			}
 			has := func(r *CustomerRow) bool { return r.c.Key != "" }
 			acts = append(acts,
+				tables.Action[*CustomerRow]("open").Label("Open their page").Icon("heroicon-arrow-top-right-on-square").Visible(has).URL(func(r *CustomerRow) string { return r.Page }),
 				tables.Action[*CustomerRow]("page").Label("Give them a page").Icon("heroicon-link").
 					Visible(func(r *CustomerRow) bool { return !has(r) }).RequiresConfirmation().
 					ModalDescription("The customer sends you deliveries from this page and sees how they are going, without signing in. Anyone with its address can use it, so send it only to them.").
 					Handle(page(true)).SuccessMessage("The address is in the list. Copy it and send it to the customer."),
 				tables.Action[*CustomerRow]("new-page").Label("New page address").Icon("heroicon-arrow-path").Visible(has).RequiresConfirmation().
 					ModalDescription("The address they have now stops working.").Handle(page(true)).SuccessMessage("The address is in the list. Copy it and send it to the customer."),
-				tables.Action[*CustomerRow]("no-page").Label("Take their page away").Icon("heroicon-no-symbol").Color("danger").Visible(has).RequiresConfirmation().
+				tables.Action[*CustomerRow]("no-page").Label("Take their page away").Icon("heroicon-x-circle").Color("danger").Visible(has).RequiresConfirmation().
 					ModalDescription("The address they have now stops working.").Handle(page(false)).SuccessMessage("Removed"))
 		}
 		acts = append(acts, tables.Action[*CustomerRow]("end").Label("Remove").Icon("heroicon-trash").Color("danger").RequiresConfirmation().
