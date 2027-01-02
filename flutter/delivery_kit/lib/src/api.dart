@@ -37,6 +37,7 @@ class DeliveryJob {
         collect = _int(j['collect']),
         currency = _str(j['currency']),
         due = _time(j['due']),
+        answerBy = _time(j['answer_by']),
         window = _str(j['window']),
         late = j['late'] == true,
         outAt = _time(j['out_at']),
@@ -60,6 +61,9 @@ class DeliveryJob {
   final List<String> items;
   final int collect, pay;
   final DateTime? due, outAt, deliveredAt;
+
+  /// When an offer ends by itself if the company hasn't answered.
+  final DateTime? answerBy;
   final bool late, handedIn;
   final Carrier? carrier;
   final String reason;
@@ -74,6 +78,7 @@ class DeliveryJob {
   bool get open =>
       status == 'out' || status == 'assigned' || status == 'offered';
   String get money => formatMoney(collect / 100, currency);
+  String get payMoney => formatMoney(pay / 100, currency);
 }
 
 /// Who a delivery can go out with: a driver, a delivery company or an

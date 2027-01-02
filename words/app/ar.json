@@ -1,5 +1,6 @@
 {
   "Accept": "قبول",
+  "Answer by {time}": "الرد قبل {time}",
   "Ask": "اطلب",
   "Ask {name} to collect": "اطلب من {name} الاستلام",
   "By {time}": "قبل {time}",
@@ -18,6 +19,7 @@
   "Decline {number}": "رفض {number}",
   "Delivered": "تم التوصيل",
   "Delivered today": "سُلّم اليوم",
+  "Delivery charge {amount}": "أجرة التوصيل {amount}",
   "Delivery code": "رمز التسليم",
   "Directions": "الاتجاهات",
   "Earned today": "كسبت اليوم",

@@ -71,6 +71,8 @@ type CompanyOptions struct {
 	Key string
 	// Registration lets companies sign up themselves; they wait for approval.
 	Registration bool
+	// Currencies a company can set its prices in. None: it types the code.
+	Currencies []string
 }
 
 // Company turns a panel into the delivery companies' own: a manager gets the
@@ -170,7 +172,7 @@ func Company(p *filament.Panel, m *companies.Manager, o CompanyOptions) {
 	p.Page(filament.FlutterPage("driver", "My deliveries").Icon("truck").
 		Visible(func(ctx *filament.Context) bool { b := member(ctx); return b != nil && b.Role == companies.RoleDriver }))
 	p.Page(filament.FlutterPage("dispatch", "Dispatch board").Icon("truck").Visible(isManager))
-	p.Resources(shops(m), drivers(m), statements(m, "delivery-statements", nil, nil))
+	p.Resources(shops(m), nearby(m, o.Currencies), drivers(m), statements(m, "delivery-statements", nil, nil))
 	p.Widgets(stats(m))
 }
 
@@ -240,9 +242,18 @@ func stats(m *companies.Manager) *widgets.StatsOverviewWidget {
 		if asked > 0 {
 			waiting.Color("warning")
 		}
-		return []widgets.Stat{*widgets.NewStat("Shops", strconv.Itoa(active)), *waiting,
+		near, err := nearbyStat(c, m, b.CompanyID)
+		if err != nil {
+			return nil
+		}
+		fees, why, err := feeStat(c, m, b.CompanyID)
+		if err != nil {
+			return nil
+		}
+		return []widgets.Stat{*near, *widgets.NewStat("Shops", strconv.Itoa(active)), *waiting,
 			*widgets.NewStat("Collected for shops", moneyList(owed)).Description("Not on a statement yet"),
-			*widgets.NewStat("Your charges", moneyList(charges)).Description("For the same deliveries")}
+			*widgets.NewStat("Your charges", moneyList(charges)).Description("For the same deliveries"),
+			*widgets.NewStat("Platform fees to pay", fees).Description(why)}
 	}).Span(3).Key("delivery-company-stats")
 }
 
@@ -331,12 +342,15 @@ type LinkRow struct {
 }
 
 var linkStates = map[string]string{companies.Invited: "Invited", companies.Linked: "Active", companies.Ended: "Ended"}
-var linkColors = map[string]string{"Invited": "warning", "New prices": "warning", "Active": "success", "Ended": "gray"}
+var linkColors = map[string]string{"Invited": "warning", "New prices": "warning", "Active": "success", "Nearby": "info", "Ended": "gray"}
 
 func linkRow(l companies.Link, name string) *LinkRow {
 	cur := l.Shop.Currency
 	r := &LinkRow{ID: strconv.FormatInt(l.ID, 10), Name: name, State: linkStates[l.Status], Prices: priceList(l.Prices, cur),
 		Owed: payment.FormatMoney(l.Owed, cur), Charges: payment.FormatMoney(l.Charges, cur), Due: payment.FormatMoney(l.Owed-l.Charges, cur), link: l}
+	if l.Network {
+		r.State = "Nearby"
+	}
 	if l.Courier != "" {
 		r.Prices = "As the courier charges"
 	}
@@ -437,7 +451,7 @@ func text(v any) string {
 
 func drivers(m *companies.Manager) *filament.BaseResource[*MemberRow] {
 	res := listOnly(filament.NewResource[*MemberRow]("delivery-drivers").ModelName("Driver").PluralModelName("Drivers & managers").
-		NavigationIcon("heroicon-users").NavigationSort(3)).CanViewAny(isManager).CanCreate(isManager)
+		NavigationIcon("heroicon-users").NavigationSort(4)).CanViewAny(isManager).CanCreate(isManager)
 	turn := func(on bool) func(context.Context, *MemberRow, map[string]any) error {
 		return func(ctx context.Context, r *MemberRow, _ map[string]any) error {
 			b, err := manager(filament.FromContext(ctx))

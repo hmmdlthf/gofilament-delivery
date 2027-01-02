@@ -31,6 +31,25 @@ companypanel.Routes(app.Router, panel, m)
 
 A shop calls `Offer` for an order, `HandOver` when it leaves (and is billed) and `Cancel` to take it back. The company accepts it and gives it to a driver. Read `Unseen`, update the order, then call `Seen`; `OnChange` only says that there is something to read, so also sweep `Unseen` now and then. The tables belong to no tenant: use a connection that is not a shop's own session.
 
+### Orders nearby
+
+A company can also take orders from shops it never met. Under Orders nearby it enters where its drivers wait, how far they go to collect, and its prices. A shop sends an order to the nearest one:
+
+```go
+r, err := m.SendNearby(ctx, companies.Search{Shop: shop, Latitude: lat, Longitude: lng, MaxFee: 50000, MaxCash: 1000000},
+	offer, time.Time{}, 5*time.Minute, nil)
+// every minute: takes back what wasn't answered in time
+_ = m.ExpireOffers(ctx, 100)
+// for a Declined record from Unseen that has a SearchAt: ask the next one
+r, err = m.SendNearby(ctx, search, offer, *declined.SearchAt, 5*time.Minute, nil)
+```
+
+- Only approved companies with a driver on duty, the shop's currency and a price for the address are asked. Among those about as near (2 km), the cheaper one goes first.
+- Prices a shop agreed with a company stay as they are. A company either side stopped working with isn't asked.
+- `MaxCash` is how much of the shop's money a company it has no agreement with may hold; 0 means only orders that are already paid.
+- The platform can take a fee of these deliveries: `companypanel.NetworkFees` is its screen for the fee, who owes it and who paid. Companies see it on their dashboard.
+- A company sees the address and the price before it answers, and the customer's name and number after it accepted.
+
 ## Outside couriers
 
 A courier such as Koombiyo has its own system: orders are booked over its API. The couriers themselves are in golaravel's [`pkg/courier`](https://github.com/hmmdlthf/golaravel/blob/master/docs/couriers.md); this plugin keeps the accounts and the parcels.

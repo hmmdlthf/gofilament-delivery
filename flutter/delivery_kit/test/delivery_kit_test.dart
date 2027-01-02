@@ -317,7 +317,12 @@ void main() {
   testWidgets('a company sees whose job it is and can decline it',
       (tester) async {
     final fake = FakeDelivery([
-      {...job('1', 'offered'), 'shop': 'Sweet Corner'},
+      {
+        ...job('1', 'offered'),
+        'shop': 'Sweet Corner',
+        'answer_by': '2027-01-02T10:05:00',
+        'pay': 25000,
+      },
       job('2', 'assigned'),
       job('3', 'failed'),
     ], {
@@ -327,6 +332,9 @@ void main() {
     expect(find.text('New (1)'), findsOneWidget);
     expect(find.text('To collect (1)'), findsOneWidget);
     expect(find.text('Sweet Corner'), findsOneWidget);
+    expect(find.text('Answer by ${clock(DateTime(2027, 1, 2, 10, 5))}'),
+        findsOneWidget);
+    expect(find.textContaining('Delivery charge'), findsOneWidget);
     // one that came back is the shop's to send again
     expect(find.byKey(const Key('board-pick-3')), findsNothing);
     await tester.tap(find.byKey(const Key('board-menu-1')));
@@ -341,9 +349,15 @@ void main() {
   });
 
   testWidgets('a shop says when a company collected an order', (tester) async {
-    final fake = FakeDelivery(
-        [job('1', 'offered'), job('2', 'assigned')], {'may_hand_over': true});
+    final fake = FakeDelivery([
+      {...job('1', 'offered'), 'answer_by': '2027-01-02T10:05:00'},
+      job('2', 'assigned'),
+    ], {
+      'may_hand_over': true
+    });
     await show(tester, DispatchBoard(api: fake.api()), const Size(1400, 900));
+    expect(find.text('Answer by ${clock(DateTime(2027, 1, 2, 10, 5))}'),
+        findsOneWidget);
     expect(find.text('To be collected (2)'), findsOneWidget);
     // it can't leave before the company accepts it
     await tester.tap(find.byKey(const Key('board-menu-1')));

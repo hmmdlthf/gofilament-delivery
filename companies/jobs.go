@@ -30,6 +30,12 @@ type Offer struct {
 	Job delivery.Job
 	// Parcel is what an outside courier also needs.
 	Parcel Parcel
+
+	// of the network (SendNearby): its price, the platform's part of it, when the search began and
+	// until when the company may answer
+	fee            *int64
+	platform       int64
+	search, answer *time.Time
 }
 
 // Record is a job with what the shop needs to know about it.
@@ -43,6 +49,9 @@ type Record struct {
 	Courier             string
 	Fee                 int64
 	ProofPath, Receiver string
+	// SearchAt is when the search for a company nearby began, for a job sent
+	// through the network (SendNearby).
+	SearchAt *time.Time
 	// Change is passed to Seen once the shop has taken the record in.
 	Change int64
 }
@@ -76,6 +85,9 @@ func (m *Manager) Offer(ctx context.Context, shopID string, in Offer) (*Record, 
 			return err
 		}
 		fee, ok := p.For(in.Job.Area)
+		if in.fee != nil {
+			fee, ok = *in.fee, true
+		}
 		if !ok {
 			return delivery.Error("There is no price agreed with this company for " + firstOf(in.Job.Area, "this address") + ".")
 		}
@@ -84,14 +96,14 @@ func (m *Manager) Offer(ctx context.Context, shopID string, in Offer) (*Record, 
 			b.Shop = shop
 		}
 		b.ID, b.Status, b.Carrier, b.Pay, b.ProofURL, b.Reason, b.Late, b.HandedIn = "", "", nil, 0, "", "", false, false
-		b.Tracking, b.Progress = "", ""
+		b.Tracking, b.Progress, b.AnswerBy = "", "", nil
 		body, err := json.Marshal(b)
 		if err != nil {
 			return err
 		}
-		err = tx.QueryRowContext(ctx, `INSERT INTO delivery_jobs (link_id, company_id, shop_id, ref, status, collect, fee, proof, due_at, body, created_at, change, seen)
-			SELECT $1::bigint, $2::bigint, $3::text, $4::text, 'offered', $5::bigint, $6::bigint, $7::text, $8::timestamptz, $9::jsonb, $10::timestamptz, n, n FROM (SELECT nextval('delivery_jobs_seq') AS n) s
-			ON CONFLICT DO NOTHING RETURNING id`, in.LinkID, company, shopID, in.Ref, b.Collect, fee, string(b.Proof), b.Due, string(body), m.o.Now()).Scan(&id)
+		err = tx.QueryRowContext(ctx, `INSERT INTO delivery_jobs (link_id, company_id, shop_id, ref, status, collect, fee, proof, due_at, body, created_at, search_at, answer_by, platform_fee, change, seen)
+			SELECT $1::bigint, $2::bigint, $3::text, $4::text, 'offered', $5::bigint, $6::bigint, $7::text, $8::timestamptz, $9::jsonb, $10::timestamptz, $11::timestamptz, $12::timestamptz, $13::bigint, n, n FROM (SELECT nextval('delivery_jobs_seq') AS n) s
+			ON CONFLICT DO NOTHING RETURNING id`, in.LinkID, company, shopID, in.Ref, b.Collect, fee, string(b.Proof), b.Due, string(body), m.o.Now(), in.search, in.answer, in.platform).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return delivery.Error("A delivery company already has this order.")
 		}
@@ -360,7 +372,7 @@ func (m *Manager) records(ctx context.Context, q querier, where, order string, l
 	n := len(args)
 	rows, err := q.QueryContext(ctx, `SELECT j.id, j.ref, j.shop_id, j.company_id, j.link_id, c.name, j.status, j.collect, j.fee, j.proof,
 		j.proof_path, j.receiver, j.reason, j.body, j.out_at, j.done_at, j.statement_id IS NOT NULL, j.change, m.id, COALESCE(m.name, ''),
-		c.courier, j.number, j.progress
+		c.courier, j.number, j.progress, j.search_at, j.answer_by
 		FROM delivery_jobs j JOIN delivery_companies c ON c.id = j.company_id
 		LEFT JOIN delivery_company_members m ON m.id = j.driver_id
 		WHERE `+where+` ORDER BY `+order+` LIMIT $`+strconv.Itoa(n+1)+` OFFSET $`+strconv.Itoa(n+2), append(args, limit, offset)...)
@@ -377,6 +389,7 @@ func (m *Manager) records(ctx context.Context, q querier, where, order string, l
 			status, proof, reason string
 			body                  []byte
 			left, done            sql.NullTime
+			search, answer        sql.NullTime
 			handed                bool
 			driver                sql.NullInt64
 			name                  string
@@ -384,7 +397,7 @@ func (m *Manager) records(ctx context.Context, q querier, where, order string, l
 		)
 		if err := rows.Scan(&id, &r.Ref, &r.ShopID, &r.CompanyID, &r.LinkID, &r.Company, &status, &collect, &r.Fee, &proof,
 			&r.ProofPath, &r.Receiver, &reason, &body, &left, &done, &handed, &r.Change, &driver, &name,
-			&r.Courier, &number, &progress); err != nil {
+			&r.Courier, &number, &progress, &search, &answer); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(body, &r.Job); err != nil {
@@ -393,6 +406,12 @@ func (m *Manager) records(ctx context.Context, q querier, where, order string, l
 		r.ID, r.Status, r.Collect, r.Proof = strconv.FormatInt(id, 10), delivery.Status(status), collect, delivery.ProofKind(proof)
 		r.Reason, r.HandedIn = reason, handed
 		r.Tracking, r.Progress = number, progress
+		if search.Valid {
+			r.SearchAt = &search.Time
+		}
+		if answer.Valid && r.Status == delivery.Offered {
+			r.AnswerBy = &answer.Time
+		}
 		if left.Valid {
 			r.OutAt = &left.Time
 		}
