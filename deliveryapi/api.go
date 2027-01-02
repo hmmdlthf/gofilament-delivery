@@ -90,6 +90,9 @@ func Register(r *router.Router, p *filament.Panel, o Options) {
 		act("decline", func(ctx context.Context, d delivery.Driver, id string, in jobInput) error {
 			return d.Decline(ctx, id, in.Reason)
 		})
+		act("collected", func(ctx context.Context, d delivery.Driver, id string, _ jobInput) error {
+			return collected(ctx, d, id)
+		})
 		act("failed", func(ctx context.Context, d delivery.Driver, id string, in jobInput) error {
 			return d.Fail(ctx, id, in.Reason)
 		})
@@ -164,6 +167,9 @@ func Register(r *router.Router, p *filament.Panel, o Options) {
 					return v.Decline(ctx, id, in.Reason)
 				}
 				return delivery.ErrNotFound
+			},
+			"collected": func(ctx context.Context, d delivery.Dispatcher, id string, _ jobInput) error {
+				return collected(ctx, d, id)
 			},
 			"left": func(ctx context.Context, d delivery.Dispatcher, id string, _ jobInput) error {
 				if v, ok := d.(delivery.HandsOver); ok {
@@ -255,6 +261,13 @@ type jobInput struct {
 	Code     string `json:"code"`
 	Receiver string `json:"receiver"`
 	Place    string `json:"place"`
+}
+
+func collected(ctx context.Context, d any, id string) error {
+	if v, ok := d.(delivery.Collector); ok {
+		return v.Collect(ctx, id)
+	}
+	return delivery.ErrNotFound
 }
 
 func driverHome(ctx context.Context, d delivery.Driver) (any, error) {

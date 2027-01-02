@@ -527,7 +527,12 @@ class _DispatchBoardState extends State<DispatchBoard> {
         ? const []
         : switch (lane.id) {
             'ready' when board.mayDecline => [decline],
-            'waiting' when board.mayDecline => [move, decline],
+            'waiting' when board.mayDecline => [
+                if (j.mayCollect)
+                  (label: tr('It has left'), run: () => _mark(j, 'collected')),
+                move,
+                decline,
+              ],
             'waiting' => [
                 if (j.tracking.isNotEmpty)
                   (label: tr('Print the label'), run: () => _labels([j])),

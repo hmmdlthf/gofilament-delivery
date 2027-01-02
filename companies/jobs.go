@@ -52,6 +52,12 @@ type Record struct {
 	// SearchAt is when the search for a company nearby began, for a job sent
 	// through the network (SendNearby).
 	SearchAt *time.Time
+	// KM is how far a job of a company's own customer goes (nil: not known),
+	// and DriverPay what its driver earned.
+	KM        *float64
+	DriverPay int64
+	// CreatedAt is when it was offered or typed in.
+	CreatedAt time.Time
 	// Change is passed to Seen once the shop has taken the record in.
 	Change int64
 }
@@ -162,7 +168,8 @@ func (m *Manager) step(ctx context.Context, s step) (*Record, error) {
 			}
 		}
 		n := len(s.args)
-		args := append(append([]any{}, s.args...), id, string(s.to), s.theirs)
+		// nobody reads what happens to a company's own customers' jobs
+		args := append(append([]any{}, s.args...), id, string(s.to), s.theirs && !r.Own())
 		p := func(i int) string { return "$" + strconv.Itoa(n+i) }
 		set := s.set
 		if set != "" {
@@ -180,7 +187,7 @@ func (m *Manager) step(ctx context.Context, s step) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.theirs && m.o.OnChange != nil {
+	if s.theirs && !out.Own() && m.o.OnChange != nil {
 		m.o.OnChange(out.ShopID)
 	}
 	return out, nil
@@ -230,8 +237,12 @@ func (m *Manager) Finish(ctx context.Context, shopID, ref string, delivered bool
 	} else {
 		reason = ""
 	}
+	set := `done_at = COALESCE(j.done_at, $3::timestamptz), reason = $4`
+	if delivered {
+		set += ", " + paid
+	}
 	r, err := m.step(ctx, step{from: []delivery.Status{delivery.Out, to}, to: to,
-		where: `j.shop_id = $1 AND j.ref = $2`, set: `done_at = COALESCE(j.done_at, $3::timestamptz), reason = $4`,
+		where: `j.shop_id = $1 AND j.ref = $2`, set: set,
 		args: []any{shopID, ref, m.o.Now(), clip(reason)}, refuse: "This job isn't on the road with a company any more."})
 	if err == nil && !delivered && r.Courier != "" {
 		m.returned(ctx, r)
@@ -322,7 +333,7 @@ func (m *Manager) DeliverJob(ctx context.Context, companyID, driverID, id int64,
 			}
 		}
 	}
-	return m.finish(ctx, companyID, driverID, id, delivery.Delivered, `, reason = '', proof_path = $5, receiver = $6`,
+	return m.finish(ctx, companyID, driverID, id, delivery.Delivered, `, reason = '', proof_path = $5, receiver = $6, `+paid,
 		[]any{path, clip(p.Receiver)})
 }
 
@@ -372,7 +383,7 @@ func (m *Manager) records(ctx context.Context, q querier, where, order string, l
 	n := len(args)
 	rows, err := q.QueryContext(ctx, `SELECT j.id, j.ref, j.shop_id, j.company_id, j.link_id, c.name, j.status, j.collect, j.fee, j.proof,
 		j.proof_path, j.receiver, j.reason, j.body, j.out_at, j.done_at, j.statement_id IS NOT NULL, j.change, m.id, COALESCE(m.name, ''),
-		c.courier, j.number, j.progress, j.search_at, j.answer_by
+		c.courier, j.number, j.progress, j.search_at, j.answer_by, j.km, j.driver_pay, j.created_at
 		FROM delivery_jobs j JOIN delivery_companies c ON c.id = j.company_id
 		LEFT JOIN delivery_company_members m ON m.id = j.driver_id
 		WHERE `+where+` ORDER BY `+order+` LIMIT $`+strconv.Itoa(n+1)+` OFFSET $`+strconv.Itoa(n+2), append(args, limit, offset)...)
@@ -394,10 +405,11 @@ func (m *Manager) records(ctx context.Context, q querier, where, order string, l
 			driver                sql.NullInt64
 			name                  string
 			number, progress      string
+			km                    sql.NullFloat64
 		)
 		if err := rows.Scan(&id, &r.Ref, &r.ShopID, &r.CompanyID, &r.LinkID, &r.Company, &status, &collect, &r.Fee, &proof,
 			&r.ProofPath, &r.Receiver, &reason, &body, &left, &done, &handed, &r.Change, &driver, &name,
-			&r.Courier, &number, &progress, &search, &answer); err != nil {
+			&r.Courier, &number, &progress, &search, &answer, &km, &r.DriverPay, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(body, &r.Job); err != nil {
@@ -412,6 +424,10 @@ func (m *Manager) records(ctx context.Context, q querier, where, order string, l
 		if answer.Valid && r.Status == delivery.Offered {
 			r.AnswerBy = &answer.Time
 		}
+		if km.Valid {
+			r.KM = &km.Float64
+		}
+		r.MayCollect = r.Own() && r.Status == delivery.Assigned
 		if left.Valid {
 			r.OutAt = &left.Time
 		}
@@ -510,7 +526,7 @@ func (m *Manager) StatementsOf(ctx context.Context, companyID int64, shopID stri
 			&s.Link.CompanyID, &s.Link.CompanyName, &s.Link.Status, &s.Link.Shop.ID, &s.Link.Shop.Name, &s.Link.Shop.Currency); err != nil {
 			return nil, err
 		}
-		s.Link.ID = s.LinkID
+		s.Link.ID, s.Link.Own = s.LinkID, strings.HasPrefix(s.Link.Shop.ID, ownPrefix)
 		if paid.Valid {
 			s.SettledAt = &paid.Time
 		}

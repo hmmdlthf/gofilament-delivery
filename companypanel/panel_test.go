@@ -106,7 +106,7 @@ func start(t *testing.T, couriers ...courier.Courier) web {
 	app := golaravel.New()
 
 	co := filament.NewPanel("delivery").Path("/delivery")
-	Company(co, m, CompanyOptions{Key: "a key of the app for tests only", Registration: true})
+	Company(co, m, CompanyOptions{Key: "a key of the app for tests only", Registration: true, SiteURL: "https://pos.test"})
 	// the token is the shop's id; "clerk" may only look
 	shop := filament.NewPanel("shop").Path("/shop").TokenValidator(func(_ *filament.Context, token string) (auth.Authenticatable, error) {
 		return &filament.PanelUser{ID: token, Login: token}, nil
@@ -135,6 +135,7 @@ func start(t *testing.T, couriers ...courier.Courier) web {
 	}
 	Routes(app.Router, co, m)
 	CourierHooks(app.Router, m)
+	SendPages(app.Router, m, func(r *http.Request) string { return r.URL.Query().Get("lang") })
 	return web{t, app, m}
 }
 

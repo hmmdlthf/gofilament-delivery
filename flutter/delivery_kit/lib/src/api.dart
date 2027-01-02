@@ -38,6 +38,7 @@ class DeliveryJob {
         currency = _str(j['currency']),
         due = _time(j['due']),
         answerBy = _time(j['answer_by']),
+        mayCollect = j['may_collect'] == true,
         window = _str(j['window']),
         late = j['late'] == true,
         outAt = _time(j['out_at']),
@@ -64,6 +65,9 @@ class DeliveryJob {
 
   /// When an offer ends by itself if the company hasn't answered.
   final DateTime? answerBy;
+
+  /// Whether the driver or staff say when it was collected, as no shop does.
+  final bool mayCollect;
   final bool late, handedIn;
   final Carrier? carrier;
   final String reason;
@@ -218,6 +222,7 @@ class DeliveryApi {
   Future<DriverHome> accept(String id) => _job(id, 'accept', const {});
   Future<DriverHome> decline(String id, String reason) =>
       _job(id, 'decline', {'reason': reason});
+  Future<DriverHome> collected(String id) => _job(id, 'collected', const {});
   Future<DriverHome> failed(String id, String reason) =>
       _job(id, 'failed', {'reason': reason});
   Future<DriverHome> delivered(

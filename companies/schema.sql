@@ -143,3 +143,44 @@ ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS platform_fee BIGINT NOT NULL 
 ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS platform_paid_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS delivery_jobs_platform_fee_idx ON delivery_jobs (company_id)
     WHERE status = 'delivered' AND platform_fee > 0 AND platform_paid_at IS NULL;
+
+-- customers of a company's own, who don't use the app the shops are in: a
+-- link with own, whose shop_id the company made up. km_price is added for
+-- every kilometre after free_km; send_key is the secret part of the address
+-- where the customer sends deliveries
+ALTER TABLE delivery_links ADD COLUMN IF NOT EXISTS own BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE delivery_links ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT '';
+ALTER TABLE delivery_links ADD COLUMN IF NOT EXISTS address TEXT NOT NULL DEFAULT '';
+ALTER TABLE delivery_links ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+ALTER TABLE delivery_links ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+ALTER TABLE delivery_links ADD COLUMN IF NOT EXISTS km_price BIGINT NOT NULL DEFAULT 0 CHECK (km_price >= 0);
+ALTER TABLE delivery_links ADD COLUMN IF NOT EXISTS free_km DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE delivery_links ADD COLUMN IF NOT EXISTS proof TEXT NOT NULL DEFAULT '';
+ALTER TABLE delivery_links ADD COLUMN IF NOT EXISTS send_key TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS delivery_links_send_key_idx ON delivery_links (send_key) WHERE send_key <> '';
+-- busy hours ("12:00-14:00, 18:00-21:30") and what they add to a price
+ALTER TABLE delivery_companies ADD COLUMN IF NOT EXISTS busy TEXT NOT NULL DEFAULT '';
+ALTER TABLE delivery_companies ADD COLUMN IF NOT EXISTS busy_percent DOUBLE PRECISION NOT NULL DEFAULT 0;
+-- the last number given to a delivery of the company's own customers
+ALTER TABLE delivery_companies ADD COLUMN IF NOT EXISTS own_number BIGINT NOT NULL DEFAULT 0;
+-- what a driver earns of each delivery: an amount and a percentage of what
+-- the company charges. The job keeps it from when it was delivered
+ALTER TABLE delivery_company_members ADD COLUMN IF NOT EXISTS pay BIGINT NOT NULL DEFAULT 0 CHECK (pay >= 0);
+ALTER TABLE delivery_company_members ADD COLUMN IF NOT EXISTS pay_percent DOUBLE PRECISION NOT NULL DEFAULT 0 CHECK (pay_percent BETWEEN 0 AND 100);
+-- a driver and the company settled: the cash collected was handed in and
+-- the pay given
+CREATE TABLE IF NOT EXISTS delivery_driver_settlements (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES delivery_companies (id),
+    driver_id BIGINT NOT NULL REFERENCES delivery_company_members (id),
+    currency TEXT NOT NULL,
+    jobs BIGINT NOT NULL,
+    collected BIGINT NOT NULL,
+    pay BIGINT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS delivery_driver_settlements_company_idx ON delivery_driver_settlements (company_id);
+ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS km DOUBLE PRECISION;
+ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS driver_pay BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS settlement_id BIGINT REFERENCES delivery_driver_settlements (id);
+CREATE INDEX IF NOT EXISTS delivery_jobs_unsettled_idx ON delivery_jobs (company_id, driver_id) WHERE status = 'delivered' AND settlement_id IS NULL;

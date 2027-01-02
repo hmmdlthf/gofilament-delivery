@@ -494,6 +494,14 @@ class _DriverScreenState extends State<DriverScreen> {
           ),
           other('driver-decline', tr('Decline'), () => _decline(j)),
         ],
+      'assigned' when j.mayCollect => [
+          main(
+            'driver-collected',
+            tr('I have collected it'),
+            Icons.inventory_2_outlined,
+            () => _act(j.id, () => _api.collected(j.id)),
+          ),
+        ],
       'assigned' => [
           Text(
             tr('Collect it from the shop. It starts when they hand it over.'),
