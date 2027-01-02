@@ -111,18 +111,6 @@ func currencyField(currencies []string) forms.Component {
 	return forms.Select("currency").Label("Currency").Required().Options(of)
 }
 
-// feeText is a fee in words, "" for none.
-func feeText(f companies.NetworkFee) string {
-	var out []string
-	if f.Amount > 0 {
-		out = append(out, payment.FormatMoney(f.Amount, f.Currency))
-	}
-	if f.Percent > 0 {
-		out = append(out, strconv.FormatFloat(f.Percent, 'f', -1, 64)+"%")
-	}
-	return strings.Join(out, " + ")
-}
-
 // feeStat is what a company owes the platform, and the fee.
 func feeStat(ctx context.Context, m *companies.Manager, companyID int64) (value, why string, err error) {
 	owed, err := m.FeesOwed(ctx, companyID)
@@ -141,7 +129,7 @@ func feeStat(ctx context.Context, m *companies.Manager, companyID int64) (value,
 	for _, o := range owed {
 		by[o.Currency] += o.Amount
 	}
-	if t := feeText(f); t != "" {
+	if t := f.String(); t != "" {
 		return moneyList(by), fmt.Sprintf("%s for each order from a shop nearby that you deliver", t), nil
 	}
 	return moneyList(by), "Orders from shops nearby are free of fees now", nil

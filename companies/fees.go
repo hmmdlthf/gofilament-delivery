@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"strconv"
 	"strings"
+
+	"github.com/hmmdlthf/golaravel/pkg/payment"
 
 	"github.com/hmmdlthf/gofilament-delivery/delivery"
 )
@@ -23,6 +26,18 @@ type NetworkFee struct {
 // Of is the fee of a delivery the company charges price for.
 func (f NetworkFee) Of(price int64) int64 {
 	return min(price, f.Amount+int64(math.Round(float64(price)*f.Percent/100)))
+}
+
+// String is the fee in words, such as "LKR 20.00 + 5%"; "" for none.
+func (f NetworkFee) String() string {
+	var out []string
+	if f.Amount > 0 {
+		out = append(out, payment.FormatMoney(f.Amount, f.Currency))
+	}
+	if f.Percent > 0 {
+		out = append(out, strconv.FormatFloat(f.Percent, 'f', -1, 64)+"%")
+	}
+	return strings.Join(out, " + ")
 }
 
 // NetworkFees lists the fees that are set.
