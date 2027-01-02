@@ -45,6 +45,10 @@ func SendPages(r *router.Router, m *companies.Manager, locale func(r *http.Reque
 		for _, j := range p.Jobs {
 			row := sendJob{Number: j.Number, Date: j.CreatedAt.In(zone).Format("2006-01-02 15:04"), To: j.Customer, Address: j.Address,
 				State: t(sentStates[j.Status]), Reason: j.Reason, Charge: payment.FormatMoney(j.Fee, j.Currency)}
+			// without the distance it is only a part of the price
+			if j.Status == delivery.Offered && j.KM == nil && p.KMPrice > 0 {
+				row.Charge = ""
+			}
 			if j.Collect > 0 {
 				row.Collect = payment.FormatMoney(j.Collect, j.Currency)
 			}
@@ -152,7 +156,7 @@ button{margin-top:20px;width:100%;padding:12px;font:inherit;font-weight:700;colo
 </style></head><body><main>
 <h1>{{t "Send a delivery"}}</h1>
 <p class="soft">{{.Page.Company}}{{with .Page.CompanyPhone}} · <a href="tel:{{.}}" dir="ltr" style="color:inherit">{{.}}</a>{{end}}</p>
-<p class="soft">{{t "From"}}: {{.Page.Name}}{{with .Page.Address}}, {{.}}{{end}}</p>
+<p class="soft">{{t "From"}}: <bdi>{{.Page.Name}}{{with .Page.Address}}, {{.}}{{end}}</bdi></p>
 {{if .Problem}}<p class="note bad" role="alert">{{.Problem}}</p>{{else if .Sent}}<p class="note" role="status">{{t "Sent. The delivery company answers it below."}}</p>{{end}}
 <form method="post">
 <label>{{t "Goes to"}}<small>{{t "The name of whoever receives it"}}</small><input name="receiver" required maxlength="200" value="{{.Form.receiver}}"></label>
@@ -164,7 +168,7 @@ button{margin-top:20px;width:100%;padding:12px;font:inherit;font-weight:700;colo
 <label>{{t "Money to collect"}} ({{.Page.Currency}})<small>{{t "What the driver takes from whoever receives it"}}</small><input name="collect" inputmode="decimal" maxlength="20" value="{{.Form.collect}}"></label>
 <label>{{t "Note for the driver"}}<textarea name="note" rows="2" maxlength="300">{{.Form.note}}</textarea></label>
 <button>{{t "Send"}}</button></form>
-{{if .Jobs}}<h2>{{t "Your latest deliveries"}}</h2>{{range .Jobs}}<div class="job"><div class="top"><span>{{.Number}} · {{.To}}</span><span>{{.State}}</span></div>
-<p class="soft">{{.Address}}</p>{{with .Reason}}<p>{{.}}</p>{{end}}
-<p class="soft"><span dir="ltr">{{.Date}}</span> · {{t "Delivery charge"}} {{.Charge}}{{with .Collect}} · {{t "Money to collect"}} {{.}}{{end}}</p></div>{{end}}{{end}}
+{{if .Jobs}}<h2>{{t "Your latest deliveries"}}</h2>{{range .Jobs}}<div class="job"><div class="top"><span>{{.Number}} · <bdi>{{.To}}</bdi></span><span>{{.State}}</span></div>
+<p class="soft"><bdi>{{.Address}}</bdi></p>{{with .Reason}}<p dir="auto">{{.}}</p>{{end}}
+<p class="soft"><span dir="ltr">{{.Date}}</span> · {{if .Charge}}{{t "Delivery charge"}} <bdi>{{.Charge}}</bdi>{{else}}{{t "The delivery company sets the charge"}}{{end}}{{with .Collect}} · {{t "Money to collect"}} <bdi>{{.}}</bdi>{{end}}</p></div>{{end}}{{end}}
 </main></body></html>`))

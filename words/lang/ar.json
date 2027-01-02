@@ -235,6 +235,7 @@
   "The currency can't change any more, as this customer has deliveries.": "لم يعد بالإمكان تغيير العملة لأن لدى هذا العميل توصيلات.",
   "The customer sends you deliveries from this page and sees how they are going, without signing in. Anyone with its address can use it, so send it only to them.": "يرسل لك العميل التوصيلات من هذه الصفحة ويتابع سيرها دون تسجيل دخول. كل من يملك عنوانها يستطيع استخدامها، فأرسله إليه وحده.",
   "The delivery companies nearby would hold more of your money than you allow. Raise the limit in the settings, settle a statement, or ask the customer to pay first.": "ستحتفظ شركات التوصيل القريبة بمبلغ أكبر مما تسمح به. ارفع الحد في الإعدادات، أو سوِّ كشف حساب، أو اطلب من العميل الدفع أولًا.",
+  "The delivery company sets the charge": "تحدد شركة التوصيل الأجرة",
   "The driver handed in the cash and has their pay: they kept the pay out of the cash, or you paid the difference. The list starts again from zero.": "سلّم السائق النقد وحصل على أجره: إما خصمه من النقد أو دفعت له الفرق. تبدأ القائمة من الصفر مجددًا.",
   "The keys are checked with {a}, kept encrypted, and never shown again. Leave a key empty to keep the one saved before.": "تُفحص المفاتيح لدى {a}، وتُحفظ مشفّرة، ولا تظهر مجددًا. اترك المفتاح فارغًا للإبقاء على المحفوظ.",
   "The name of whoever receives it": "اسم من يستلمها",

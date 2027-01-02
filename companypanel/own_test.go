@@ -70,7 +70,7 @@ func TestOwnCustomerScreens(t *testing.T) {
 	if code, _ := send(SendPath+"/"+strings.Repeat("0", 40), url.Values{"receiver": {"Nimal"}}); code != 404 {
 		t.Fatal("a page with a made up address", code)
 	}
-	if out := w.ok("GET", page[1], "", nil); !strings.Contains(out, "D-1") || strings.Contains(out, "<script>x") || !strings.Contains(out, "900.00") || !strings.Contains(out, "Waiting for an answer") {
+	if out := w.ok("GET", page[1], "", nil); !strings.Contains(out, "D-1") || strings.Contains(out, "<script>x") || strings.Contains(out, "900.00") || !strings.Contains(out, "sets the charge") || !strings.Contains(out, "Waiting for an answer") {
 		t.Fatal(out)
 	}
 	if out := w.ok("GET", page[1]+"?lang=ar", "", nil); !strings.Contains(out, `dir="rtl"`) || strings.Contains(out, "Waiting for an answer") || strings.Contains(out, "Send a delivery") {
